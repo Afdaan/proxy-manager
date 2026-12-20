@@ -17,7 +17,14 @@ import (
 	"github.com/afdaan/proxy-manager/internal/nginx"
 )
 
-const revisionRetention = 10
+const (
+	revisionRetention   = 10
+	pendingRollbackFile = "pending-rollback.json"
+)
+
+type pendingRollbackState struct {
+	PreviousTarget string `json:"previousTarget"`
+}
 
 type CommandRunner interface {
 	Run(context.Context, string, ...string) error
@@ -46,6 +53,9 @@ func (applier *Applier) Apply(ctx context.Context, config model.GatewayConfig) e
 	}
 	if applier.StateDir == "" || applier.ActiveConfigPath == "" {
 		return errors.New("state and active config paths are required")
+	}
+	if err := applier.ensureNoPendingRollback(); err != nil {
+		return err
 	}
 
 	revisionDir := filepath.Join(applier.StateDir, "revisions", config.Revision)
@@ -76,18 +86,12 @@ func (applier *Applier) Apply(ctx context.Context, config model.GatewayConfig) e
 	if err := writeRevisionBundle(revisionDir, config, bundle); err != nil {
 		return fmt.Errorf("write revision: %w", err)
 	}
-	if err := replaceSymlink(applier.ActiveConfigPath, configPath); err != nil {
-		return fmt.Errorf("activate candidate revision: %w", err)
-	}
-
-	if err := applier.runNginx(ctx, "-t"); err != nil {
-		_ = restoreSymlink(applier.ActiveConfigPath, previousTarget)
-		return fmt.Errorf("nginx validation failed: %w", err)
-	}
-	if err := applier.runNginx(ctx, "-s", "reload"); err != nil {
-		_ = restoreSymlink(applier.ActiveConfigPath, previousTarget)
-		_ = applier.runNginx(ctx, "-s", "reload")
-		return fmt.Errorf("nginx reload failed; previous revision restored: %w", err)
+	if err := applier.activateConfig(ctx, configPath, previousTarget, activationMessages{
+		activate: "activate candidate revision",
+		validate: "nginx validation failed",
+		reload:   "nginx reload failed",
+	}); err != nil {
+		return err
 	}
 	if previousTarget != "" {
 		if err := writeFileAtomic(filepath.Join(applier.StateDir, "previous"), []byte(previousTarget), 0o600); err != nil {
@@ -100,9 +104,155 @@ func (applier *Applier) Apply(ctx context.Context, config model.GatewayConfig) e
 	return nil
 }
 
+type activationMessages struct {
+	activate string
+	validate string
+	reload   string
+}
+
+func (applier *Applier) activateConfig(ctx context.Context, target, rollbackTarget string, messages activationMessages) error {
+	// Persist the rollback target before touching the live symlink so Recover()
+	// can restore the last known-good config if this process crashes mid-activation.
+	if err := applier.writePendingRollback(rollbackTarget); err != nil {
+		return fmt.Errorf("record pending rollback target: %w", err)
+	}
+	if err := replaceSymlink(applier.ActiveConfigPath, target); err != nil {
+		if clearErr := applier.clearPendingRollback(); clearErr != nil {
+			slog.Error("failed to clear pending rollback marker after symlink activation error", "error", clearErr)
+			return fmt.Errorf("%s: %w (clear marker: %v)", messages.activate, err, clearErr)
+		}
+		return fmt.Errorf("%s: %w", messages.activate, err)
+	}
+
+	if err := applier.runNginx(ctx, "-t"); err != nil {
+		if restoreErr := restoreSymlink(applier.ActiveConfigPath, rollbackTarget); restoreErr != nil {
+			slog.Error("failed to restore active config after nginx validation failure", "error", restoreErr)
+			return fmt.Errorf("%s; recovery pending (restore failed: %v): %w", messages.validate, restoreErr, err)
+		}
+		if clearErr := applier.clearPendingRollback(); clearErr != nil {
+			slog.Error("failed to clear pending rollback marker after nginx validation rollback", "error", clearErr)
+			return fmt.Errorf("%s; recovery pending (clear marker failed: %v): %w", messages.validate, clearErr, err)
+		}
+		return fmt.Errorf("%s: %w", messages.validate, err)
+	}
+	if err := applier.runNginx(ctx, "-s", "reload"); err != nil {
+		if restoreErr := restoreSymlink(applier.ActiveConfigPath, rollbackTarget); restoreErr != nil {
+			slog.Error("failed to restore active config after nginx reload failure", "error", restoreErr)
+			return fmt.Errorf("%s; recovery pending (restore failed: %v): %w", messages.reload, restoreErr, err)
+		}
+		if reloadErr := applier.runNginx(context.WithoutCancel(ctx), "-s", "reload"); reloadErr != nil && !isNginxNotRunning(reloadErr) {
+			slog.Error("failed to reload restored nginx config", "error", reloadErr)
+			return fmt.Errorf("%s; recovery pending (restore reload failed: %v): %w", messages.reload, reloadErr, err)
+		}
+		if clearErr := applier.clearPendingRollback(); clearErr != nil {
+			slog.Error("failed to clear pending rollback marker after nginx reload rollback", "error", clearErr)
+			return fmt.Errorf("%s; recovery pending (clear marker failed: %v): %w", messages.reload, clearErr, err)
+		}
+		return fmt.Errorf("%s: %w", messages.reload, err)
+	}
+	if err := applier.clearPendingRollback(); err != nil {
+		return fmt.Errorf("active revision reloaded but pending rollback marker could not be cleared: %w", err)
+	}
+	return nil
+}
+
+// Recover restores the previous active config and synchronizes NGINX if the agent exited mid-apply.
+func (applier *Applier) Recover(ctx context.Context) error {
+	applier.mu.Lock()
+	defer applier.mu.Unlock()
+
+	if applier.StateDir == "" || applier.ActiveConfigPath == "" {
+		return nil
+	}
+	markerPath := filepath.Join(applier.StateDir, pendingRollbackFile)
+	contents, err := os.ReadFile(markerPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read pending rollback marker: %w", err)
+	}
+	if applier.Runner == nil {
+		return errors.New("command runner is required for recovery")
+	}
+
+	var state pendingRollbackState
+	if err := json.Unmarshal(contents, &state); err != nil {
+		return fmt.Errorf("decode pending rollback marker: %w", err)
+	}
+	if err := restoreSymlink(applier.ActiveConfigPath, state.PreviousTarget); err != nil {
+		return fmt.Errorf("restore active config during recovery: %w", err)
+	}
+	if err := applier.runNginx(ctx, "-t"); err != nil {
+		return fmt.Errorf("validate restored config during recovery: %w", err)
+	}
+	if err := applier.runNginx(ctx, "-s", "reload"); err != nil {
+		if isNginxNotRunning(err) {
+			slog.Warn("nginx is not running during recovery; restored config will load on start", "restored_target", state.PreviousTarget)
+		} else {
+			return fmt.Errorf("reload restored config during recovery: %w", err)
+		}
+	}
+	if err := applier.clearPendingRollback(); err != nil {
+		return fmt.Errorf("clear pending rollback marker: %w", err)
+	}
+	slog.Warn("recovered active config from interrupted apply", "restored_target", state.PreviousTarget)
+	return nil
+}
+
+func (applier *Applier) ensureNoPendingRollback() error {
+	markerPath := filepath.Join(applier.StateDir, pendingRollbackFile)
+	_, err := os.Stat(markerPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check pending rollback marker: %w", err)
+	}
+	return errors.New("unresolved pending rollback marker; run recovery before applying changes")
+}
+
+func (applier *Applier) writePendingRollback(previousTarget string) error {
+	contents, err := json.Marshal(pendingRollbackState{PreviousTarget: previousTarget})
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(applier.StateDir, pendingRollbackFile), contents, 0o600)
+}
+
+func (applier *Applier) clearPendingRollback() error {
+	markerPath := filepath.Join(applier.StateDir, pendingRollbackFile)
+	if err := os.Remove(markerPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func isNginxNotRunning(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	if strings.Contains(message, "nginx.pid") {
+		return strings.Contains(message, "no such file or directory") ||
+			strings.Contains(message, "invalid pid number")
+	}
+	return strings.Contains(message, "kill(") && strings.Contains(message, "no such process")
+}
+
 func (applier *Applier) Rollback(ctx context.Context) error {
 	applier.mu.Lock()
 	defer applier.mu.Unlock()
+
+	if applier.Runner == nil {
+		return errors.New("command runner is required")
+	}
+	if applier.StateDir == "" || applier.ActiveConfigPath == "" {
+		return errors.New("state and active config paths are required")
+	}
+	if err := applier.ensureNoPendingRollback(); err != nil {
+		return err
+	}
 
 	previousBytes, err := os.ReadFile(filepath.Join(applier.StateDir, "previous"))
 	if err != nil {
@@ -116,18 +266,12 @@ func (applier *Applier) Rollback(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read current revision: %w", err)
 	}
-	if err := replaceSymlink(applier.ActiveConfigPath, previousTarget); err != nil {
-		return fmt.Errorf("activate previous revision: %w", err)
-	}
-
-	if err := applier.runNginx(ctx, "-t"); err != nil {
-		_ = restoreSymlink(applier.ActiveConfigPath, currentTarget)
-		return fmt.Errorf("rollback validation failed: %w", err)
-	}
-	if err := applier.runNginx(ctx, "-s", "reload"); err != nil {
-		_ = restoreSymlink(applier.ActiveConfigPath, currentTarget)
-		_ = applier.runNginx(ctx, "-s", "reload")
-		return fmt.Errorf("rollback reload failed: %w", err)
+	if err := applier.activateConfig(ctx, previousTarget, currentTarget, activationMessages{
+		activate: "activate previous revision",
+		validate: "rollback validation failed",
+		reload:   "rollback reload failed",
+	}); err != nil {
+		return err
 	}
 	return writeFileAtomic(filepath.Join(applier.StateDir, "previous"), []byte(currentTarget), 0o600)
 }

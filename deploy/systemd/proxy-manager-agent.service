@@ -1,23 +1,26 @@
 [Unit]
 Description=Proxy Manager privileged NGINX agent
-After=network.target nginx.service
-Requires=nginx.service
+After=network.target
+Before=nginx.service
+Wants=nginx.service
 
 [Service]
 Type=simple
+ExecStartPre=/usr/local/bin/proxy-manager-agent -recover-only
 ExecStart=/usr/local/bin/proxy-manager-agent
 EnvironmentFile=/etc/proxy-manager/agent.env
 User=root
 Group=proxy-manager-agent
 RuntimeDirectory=proxy-manager
 RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
 StateDirectory=proxy-manager
 StateDirectoryMode=0750
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=/etc/nginx/proxy-manager /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt /var/lib/proxy-manager /run/proxy-manager /var/log/nginx /run /var/run /var/lib/nginx
+ReadWritePaths=/etc/nginx/proxy-manager -/etc/letsencrypt -/var/lib/letsencrypt -/var/log/letsencrypt /var/lib/proxy-manager /run/proxy-manager /var/log/nginx /run /var/run -/var/lib/nginx
 Restart=on-failure
 RestartSec=2
 

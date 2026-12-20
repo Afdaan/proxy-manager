@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"flag"
 	"log/slog"
 	"net"
 	"net/http"
@@ -16,6 +18,27 @@ import (
 )
 
 func main() {
+	recoverOnly := flag.Bool("recover-only", false, "recover any interrupted nginx apply and exit")
+	flag.Parse()
+
+	applier := &agent.Applier{
+		Renderer:         nginx.Renderer{},
+		Runner:           agent.ExecRunner{},
+		StateDir:         valueOrDefault("PROXY_MANAGER_STATE_DIR", "/var/lib/proxy-manager"),
+		ActiveConfigPath: valueOrDefault("PROXY_MANAGER_ACTIVE_CONFIG", "/etc/nginx/proxy-manager/active.conf"),
+		NginxBinary:      valueOrDefault("PROXY_MANAGER_NGINX_BIN", "/usr/sbin/nginx"),
+	}
+	recoverCtx, recoverCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	err := applier.Recover(recoverCtx)
+	recoverCancel()
+	if err != nil {
+		slog.Error("recover interrupted nginx apply", "error", err)
+		os.Exit(1)
+	}
+	if *recoverOnly {
+		return
+	}
+
 	token := os.Getenv("PROXY_MANAGER_AGENT_TOKEN")
 	if token == "" {
 		slog.Error("PROXY_MANAGER_AGENT_TOKEN is required")
@@ -36,14 +59,6 @@ func main() {
 	if err := os.Chmod(socketPath, 0o660); err != nil {
 		slog.Error("set socket permissions", "error", err)
 		os.Exit(1)
-	}
-
-	applier := &agent.Applier{
-		Renderer:         nginx.Renderer{},
-		Runner:           agent.ExecRunner{},
-		StateDir:         valueOrDefault("PROXY_MANAGER_STATE_DIR", "/var/lib/proxy-manager"),
-		ActiveConfigPath: valueOrDefault("PROXY_MANAGER_ACTIVE_CONFIG", "/etc/nginx/proxy-manager/active.conf"),
-		NginxBinary:      valueOrDefault("PROXY_MANAGER_NGINX_BIN", "/usr/sbin/nginx"),
 	}
 	certificateManager := agent.CertificateManager{
 		Runner:        agent.ExecRunner{},

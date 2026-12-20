@@ -42,9 +42,10 @@
   --danger: #ff949e;
 }
 
-* {
-  border-color: var(--border);
-  box-sizing: border-box;
+@layer base {
+  * {
+    border-color: var(--border);
+  }
 }
 
 html {
@@ -61,12 +62,8 @@ body {
   background-color: var(--background);
 }
 
-body:has(dialog[open]) .progress:not(dialog .progress) {
+body:has([data-slot="dialog-content"]) .progress {
   display: none;
-}
-
-body:has(dialog[open]) {
-  overflow: hidden;
 }
 
 button:enabled {

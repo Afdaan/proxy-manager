@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ChevronDown, LoaderCircle, Lock, Network, Pencil, Plus, Search, Server, SlidersHorizontal, Trash2, X } from 'lucide-react'
+import { ChevronDown, Lock, Network, Pencil, Plus, Search, Server, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 
 import {
@@ -24,6 +24,24 @@ import {
   type UpstreamInput,
   type User,
 } from '../api/client'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogTitle,
+} from '../components/ui/alert-dialog'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog'
+import { Input } from '../components/ui/input'
+import { Alert } from '../components/ui/alert'
+import { Checkbox } from '../components/ui/checkbox'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
+import { Empty } from '../components/ui/empty'
+import { Label } from '../components/ui/label'
+import { IndeterminateProgress } from '../components/ui/progress'
+import { Select, SelectItem } from '../components/ui/select'
+import { Skeleton } from '../components/ui/skeleton'
+import { Spinner } from '../components/ui/spinner'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
+import { Tooltip, TooltipProvider } from '../components/ui/tooltip'
+import { Textarea } from '../components/ui/textarea'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
@@ -194,9 +212,9 @@ export function ProxyHostsPage() {
       {(creating || editingHostID) && (
         <HostDialog creating={creating} busy={busy} onCancel={closeForms}>
           {applicationsQuery.isPending || (editingHostID && detailQuery.isPending) ? (
-            <p className="p-6 text-sm text-muted" role="status">Loading settings…</p>
+            <p className="flex items-center gap-2 p-6 text-sm text-muted" role="status"><Spinner aria-hidden="true" /> Loading settings…</p>
           ) : applicationsQuery.isError || (editingHostID && detailQuery.isError) ? (
-            <p className="p-6 text-sm text-danger" role="alert">Unable to load settings. Close and try again.</p>
+            <Alert className="p-6 text-sm text-danger">Unable to load settings. Close and try again.</Alert>
           ) : creating ? (
             <HostForm
               applications={applicationsQuery.data}
@@ -224,14 +242,12 @@ export function ProxyHostsPage() {
                 })
               }}
               onDelete={() => {
-                if (window.confirm(`Delete ${detailQuery.data.primaryDomain}? The route is removed from NGINX once the new configuration validates.`)) {
-                  resetMutations()
-                  deleteMutation.mutate({
-                    id: detailQuery.data.id,
-                    version: detailQuery.data.version,
-                    domain: detailQuery.data.primaryDomain,
-                  })
-                }
+                resetMutations()
+                deleteMutation.mutate({
+                  id: detailQuery.data.id,
+                  version: detailQuery.data.version,
+                  domain: detailQuery.data.primaryDomain,
+                })
               }}
               onSubmit={({ applicationId: _applicationId, ...input }) => {
                 resetMutations()
@@ -249,11 +265,11 @@ export function ProxyHostsPage() {
       )}
 
       <Card className="overflow-hidden">
-        <div className="flex items-center gap-3 border-b px-5 py-4 focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent">
+        <div className="flex items-center gap-3 border-b px-5 py-2.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent">
           <Search className="size-4 text-muted" />
-          <input
+          <Input
             aria-label="Search proxy hosts"
-            className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
+            className="h-8 flex-1 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Search hosts"
             value={search}
@@ -261,64 +277,83 @@ export function ProxyHostsPage() {
           {search && <Button aria-label="Clear search" className="size-6 px-0" variant="ghost" onClick={() => setSearch('')}><X className="size-4" /></Button>}
           {hostsQuery.data && <span className="text-xs text-muted">{hosts.length} {hosts.length === 1 ? 'host' : 'hosts'}</span>}
         </div>
-        <div className="hidden grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_9rem_6rem_2.5rem] border-b bg-background/60 gap-3 px-5 py-3 text-xs font-semibold text-muted md:grid">
-          <span>Public domain</span>
-          <span>Backend</span>
-          <span>SSL & rules</span>
-          <span>Gateway</span>
-          <span className="sr-only">Actions</span>
-        </div>
-        {hostsQuery.isRefetchError && hostsQuery.data && <p role="alert" className="p-4 text-sm text-danger">Couldn’t refresh hosts. Showing the last known settings. <button className="underline" onClick={() => void hostsQuery.refetch()}>Retry</button></p>}
+        {hostsQuery.isRefetchError && hostsQuery.data && <Alert className="p-4 text-sm text-danger">Couldn’t refresh hosts. Showing the last known settings. <Button variant="link" onClick={() => void hostsQuery.refetch()}>Retry</Button></Alert>}
         {hostsQuery.isPending ? (
-          <div role="status" className="grid min-h-48 place-items-center text-sm text-muted">Loading hosts…</div>
-        ) : hostsQuery.isError && !hostsQuery.data ? (
-          <div className="grid min-h-72 place-items-center text-sm text-danger">Unable to load proxy hosts.</div>
-        ) : hosts.length ? (
-          <div className="divide-y">
-            {hosts.map((host) => (
-              <div className="grid grid-cols-[1fr_auto] items-center gap-3 px-5 py-4 text-sm wrap-anywhere hover:bg-background/60 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_9rem_6rem_2.5rem] md:items-center" key={host.id}>
-                <div className={host.enabled ? '' : 'opacity-65'}>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-semibold">{host.primaryDomain}</p>
-                    {!host.enabled && <Badge tone="warning">disabled</Badge>}
-                  </div>
-                  <p className="mt-1 text-xs text-muted">
-                    {host.name !== host.primaryDomain ? `${host.name} · ` : ''}{host.application}
-                  </p>
-                </div>
-                <div className="col-span-full min-w-0 md:col-auto">
-                  <p className="font-mono text-xs">{host.upstreamUrl}</p>
-                  {host.upstreamCount > 1 && <p className="mt-1 text-xs text-muted">{host.upstreamCount} backends · {host.loadBalancing.replace('_', ' ')}</p>}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="flex items-center gap-1.5 text-xs text-muted">
-                    {host.tlsMode !== 'off' && <Lock className="size-3.5" />}
-                    <span className="md:hidden">SSL</span>
-                    {host.tlsMode === 'off' ? 'Off' : host.tlsMode === 'automatic' ? 'Automatic' : host.tlsMode}
-                  </span>
-                  {host.accessRestricted && <Badge title="Check deployment status to confirm enforcement">IP rules</Badge>}
-                  {host.wafMode !== 'off' && <Badge tone="success">WAF {host.wafMode}</Badge>}
-                  {host.rateLimitEnabled && <Badge tone="success">Rate limit</Badge>}
-                </div>
-                <ConfigurationBadge host={host} />
-                {host.canWrite ? (
-                  <Button
-                    aria-label={`Edit ${host.primaryDomain}`}
-                    className="col-start-2 row-start-1 size-10 px-0 md:col-auto md:row-auto"
-                    onClick={() => { resetMutations(); setEditingHostID(host.id) }}
-                    variant="ghost"
-                  >
-                    <Pencil className="size-4" />
-                  </Button>
-                ) : <span />}
-              </div>
-            ))}
+          <div role="status" className="space-y-4 p-5">
+            <span className="sr-only">Loading hosts…</span>
+            {[1, 2, 3].map((row) => <Skeleton key={row} className="h-12" />)}
           </div>
+        ) : hostsQuery.isError && !hostsQuery.data ? (
+          <Alert className="border-0 text-danger">Unable to load proxy hosts. <Button variant="link" onClick={() => void hostsQuery.refetch()}>Retry</Button></Alert>
+        ) : hosts.length ? (
+          <TooltipProvider delayDuration={350}>
+            <Table aria-label="Proxy hosts" className="table-fixed max-md:block">
+              <TableHeader className="bg-background/60 max-md:sr-only">
+                <TableRow>
+                  <TableHead className="pl-5">Public domain</TableHead>
+                  <TableHead className="w-[28%]">Backend</TableHead>
+                  <TableHead className="w-36">SSL &amp; rules</TableHead>
+                  <TableHead className="w-24">Gateway</TableHead>
+                  <TableHead className="w-16"><span className="sr-only">Actions</span></TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody className="max-md:block">
+                {hosts.map((host) => (
+                  <TableRow key={host.id} className="max-md:grid max-md:grid-cols-[1fr_auto] max-md:items-center max-md:gap-y-2 max-md:p-3 max-md:[&_td]:py-0">
+                    <TableCell className={host.enabled ? 'md:pl-5' : 'opacity-65 md:pl-5'}>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-semibold">{host.primaryDomain}</p>
+                        {!host.enabled && host.configurationStatus !== 'active' && <Badge tone="warning">disabled</Badge>}
+                      </div>
+                      <p className="mt-1 text-xs text-muted">
+                        {host.name !== host.primaryDomain ? `${host.name} · ` : ''}{host.application}
+                      </p>
+                    </TableCell>
+                    <TableCell className="max-md:col-span-full">
+                      <p className="font-mono text-xs">{host.upstreamUrl}</p>
+                      {host.upstreamCount > 1 && <p className="mt-1 text-xs text-muted">{host.upstreamCount} backends · {host.loadBalancing.replace('_', ' ')}</p>}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="flex items-center gap-1.5 text-xs text-muted">
+                          {host.tlsMode !== 'off' && <Lock className="size-3.5" />}
+                          <span className="md:hidden">SSL</span>
+                          {host.tlsMode === 'off' ? 'Off' : host.tlsMode === 'automatic' ? 'Automatic' : host.tlsMode}
+                        </span>
+                        {host.accessRestricted && (
+                          <Tooltip content="Check deployment status to confirm enforcement">
+                            <Badge tabIndex={0}>IP rules</Badge>
+                          </Tooltip>
+                        )}
+                        {host.wafMode !== 'off' && <Badge tone="success">WAF {host.wafMode}</Badge>}
+                        {host.rateLimitEnabled && <Badge tone="success">Rate limit</Badge>}
+                      </div>
+                    </TableCell>
+                    <TableCell className="max-md:text-right"><ConfigurationBadge host={host} /></TableCell>
+                    <TableCell className="text-right max-md:col-start-2 max-md:row-start-1 md:pr-5">
+                      {host.canWrite && (
+                        <Tooltip content="Edit host">
+                          <Button
+                            aria-label={`Edit ${host.primaryDomain}`}
+                            className="size-9 px-0"
+                            onClick={() => { resetMutations(); setEditingHostID(host.id) }}
+                            variant="ghost"
+                          >
+                            <Pencil className="size-4" />
+                          </Button>
+                        </Tooltip>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TooltipProvider>
         ) : search.trim() ? (
-          <div className="space-y-2 p-10 text-center text-sm">
+          <Empty className="text-sm">
             <p>No hosts match your search.</p>
             <Button onClick={() => setSearch('')}>Clear search</Button>
-          </div>
+          </Empty>
         ) : (
           <EmptyHosts />
         )}
@@ -327,32 +362,36 @@ export function ProxyHostsPage() {
   )
 }
 
-function showDialog(dialog: HTMLDialogElement | null) {
-  if (!dialog) return
-  dialog.showModal()
-  return () => dialog.close()
-}
-
 function HostDialog({ creating, busy, onCancel, children }: {
   creating: boolean
   busy: string
   onCancel: () => void
   children: ReactNode
 }) {
+  const [opener] = useState(() => document.activeElement)
   return (
-    <dialog
-      ref={showDialog}
-      aria-labelledby="editor-title"
-      className="m-auto max-h-dvh w-full max-w-3xl overscroll-contain bg-surface text-foreground shadow-xl backdrop:bg-black/45 sm:max-h-[92dvh] sm:w-[94vw] sm:rounded-xl"
-      onCancel={(event) => { event.preventDefault(); if (!busy) onCancel() }}
-    >
-      <header className="sticky top-0 z-10 flex items-center justify-between border-b bg-surface px-5 py-3">
-        <h2 className="text-lg font-bold" id="editor-title">{creating ? 'Add proxy host' : 'Edit proxy host'}</h2>
-        <Button aria-label="Close editor" disabled={Boolean(busy)} variant="ghost" onClick={onCancel}><X className="size-4" /></Button>
-        {busy && <div className="progress absolute inset-x-0 bottom-0" role="progressbar" aria-label={busy} />}
-      </header>
-      {children}
-    </dialog>
+    <Dialog open onOpenChange={(open) => { if (!open && !busy) onCancel() }}>
+      <DialogContent
+        className="max-w-2xl max-sm:max-h-dvh max-sm:w-full max-sm:rounded-none"
+        onInteractOutside={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          if (opener instanceof HTMLElement) opener.focus({ preventScroll: true })
+        }}
+      >
+        <header className="sticky top-0 z-10 flex items-center justify-between border-b bg-surface px-5 py-4">
+          <div>
+            <DialogTitle className="text-lg font-semibold tracking-tight">{creating ? 'Add proxy host' : 'Edit proxy host'}</DialogTitle>
+            <DialogDescription className="text-sm text-muted">
+              {creating ? 'Connect a public domain to an internal service.' : 'Manage routing, HTTPS and access rules.'}
+            </DialogDescription>
+          </div>
+          <Button aria-label="Close editor" disabled={Boolean(busy)} variant="ghost" onClick={onCancel}><X className="size-4" /></Button>
+          {busy && <IndeterminateProgress className="absolute inset-x-0 bottom-0" aria-label={busy} />}
+        </header>
+        {children}
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -367,36 +406,36 @@ function RequestLog({ id }: { id: string }) {
   })
   const rows = log.data?.entries?.filter((entry) => !errorsOnly || entry.status >= 400)
   return (
-    <Card className="space-y-3 p-5">
+    <Card className="space-y-3 rounded-none border-x-0 border-b-0 p-5 shadow-none">
       <div className="flex flex-wrap items-center gap-3">
         <h3 className="mr-auto text-sm font-bold">Recent requests</h3>
         {log.data?.enabled && (
-          <label className="flex items-center gap-2 text-xs">
-            <input type="checkbox" checked={errorsOnly} onChange={(event) => setErrorsOnly(event.target.checked)} />
+          <Label className="flex items-center gap-2 text-xs">
+            <Checkbox checked={errorsOnly} onCheckedChange={(checked) => setErrorsOnly(checked === true)} />
             HTTP errors only
-          </label>
+          </Label>
         )}
         <Button disabled={log.isFetching} onClick={() => void log.refetch()}>
           {log.isFetching ? 'Loading…' : log.data ? 'Refresh' : 'Load requests'}
         </Button>
       </div>
-      {log.isError ? <p role="alert" className="text-sm text-danger">Cannot read the gateway log.</p>
+      {log.isError ? <Alert className="text-sm text-danger">Cannot read the gateway log.</Alert>
         : log.data && !log.data.enabled ? <p className="text-sm text-muted">Request logging is disabled on this gateway.</p>
           : rows && (rows.length ? (
             <div className="max-h-72 overflow-auto">
-              <table className="w-full text-left font-mono text-xs">
-                <caption className="pb-2 text-left text-muted">Up to 50 entries from the last 128 KiB of the gateway log</caption>
-                <thead><tr>{['Time', 'Host', 'Method', 'Status', 'Duration'].map((label) => <th className="pr-4" key={label}>{label}</th>)}</tr></thead>
-                <tbody>{rows.map((entry, index) => (
-                  <tr key={index} className="border-t">
-                    <td className="whitespace-nowrap py-2 pr-4">{new Date(entry.time).toLocaleString()}</td>
-                    <td className="pr-4">{entry.host}</td>
-                    <td className="pr-4">{entry.method}</td>
-                    <td className={entry.status >= 400 ? 'text-danger' : ''}>{entry.status}</td>
-                    <td>{Math.round(entry.seconds * 1000)} ms</td>
-                  </tr>
-                ))}</tbody>
-              </table>
+              <Table className="min-w-[36rem] text-left font-mono text-xs">
+                <caption className="caption-top pb-2 text-left text-muted">Up to 50 entries from the last 128 KiB of the gateway log</caption>
+                <TableHeader><TableRow>{['Time', 'Host', 'Method', 'Status', 'Duration'].map((label) => <TableHead className="pr-4" key={label}>{label}</TableHead>)}</TableRow></TableHeader>
+                <TableBody>{rows.map((entry, index) => (
+                  <TableRow key={index} className="border-t">
+                    <TableCell className="whitespace-nowrap py-2 pr-4">{new Date(entry.time).toLocaleString()}</TableCell>
+                    <TableCell className="pr-4">{entry.host}</TableCell>
+                    <TableCell className="pr-4">{entry.method}</TableCell>
+                    <TableCell className={entry.status >= 400 ? 'text-danger' : ''}>{entry.status}</TableCell>
+                    <TableCell>{Math.round(entry.seconds * 1000)} ms</TableCell>
+                  </TableRow>
+                ))}</TableBody>
+              </Table>
             </div>
           ) : <p className="text-sm text-muted">No matching requests in the latest log sample.</p>)}
     </Card>
@@ -440,10 +479,12 @@ function HostForm({
   const [scheme, setScheme] = useState<'http' | 'https'>(initialDestination.scheme)
   const [destHost, setDestHost] = useState(initialDestination.host)
   const [destPort, setDestPort] = useState(initialDestination.port)
+  const [confirmation, setConfirmation] = useState<'delete' | HostFormInput | null>(null)
   const [localError, setLocalError] = useState('')
   const [backends, setBackends] = useState<UpstreamInput[]>(host?.upstreams.length ? host.upstreams : [defaultBackend()])
   const [rateLimitEnabled, setRateLimitEnabled] = useState(host?.rateLimit.enabled ?? false)
   const [wafMode, setWafMode] = useState<'off' | 'detect' | 'block'>(host?.waf.mode ?? 'off')
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [hostEdited, setHostEdited] = useState(false)
   const [certEmail, setCertEmail] = useState(host?.tls.email ?? '')
   const [redirectHTTP, setRedirectHTTP] = useState(host?.tls.mode === 'automatic' ? host.tls.redirectHttp : true)
@@ -483,7 +524,6 @@ function HostForm({
       setLocalError('Enter an IP or CIDR, or leave the field blank.')
       return
     }
-    if (accessChanged && originalAllow && !allowedCidrs.length && !window.confirm('Removing the allowlist opens this route to everyone except denied addresses. Continue?')) return
     setLocalError('')
     const form = new FormData(event.currentTarget)
     const normalizedPrimary = primaryDomain.trim()
@@ -492,7 +532,7 @@ function HostForm({
       index === 0 ? { ...backend, url: primaryBackendURL } : backend
     ))
 
-    onSubmit({
+    const input: HostFormInput = {
       applicationId,
       access: accessChanged ? { allowedCidrs, deniedCidrs } : undefined,
       enabled: host ? form.get('enabled') === 'on' : true,
@@ -516,13 +556,19 @@ function HostForm({
       },
       securityHeaders: form.get('securityHeaders') === 'on',
       maxBodySizeMb: Number(form.get('maxBodySizeMb') ?? host?.maxBodySizeMb ?? 10),
-    })
+    }
+    if (accessChanged && originalAllow && !allowedCidrs.length) {
+      setConfirmation(input)
+    } else {
+      onSubmit(input)
+    }
   }
 
   function updateBackend(index: number, patch: Partial<UpstreamInput>) {
     setBackends((current) => current.map((backend, backendIndex) => backendIndex === index ? { ...backend, ...patch } : backend))
   }
 
+  const deleting = confirmation === 'delete'
   const noWritableApps = !host && writableApps.length === 0
 
   return (
@@ -568,10 +614,9 @@ function HostForm({
             {host.tls.mode !== 'custom' && canManageSecurity && (
               <div className="flex flex-col items-start gap-2 sm:w-72 sm:shrink-0">
                 <div className="flex w-full flex-wrap items-center gap-2">
-                  <label htmlFor="cert-email" className="text-xs font-semibold">Certificate contact email</label>
-                  <input
+                  <Label htmlFor="cert-email" className="text-xs font-semibold">Certificate contact email</Label>
+                  <Input
                     id="cert-email"
-                    className="field"
                     disabled={disabled}
                     onChange={(event) => setCertEmail(event.target.value)}
                     placeholder="admin@example.com"
@@ -587,15 +632,14 @@ function HostForm({
                     {busy === 'Requesting certificate' ? 'Requesting…' : host.tls.ready ? 'Check renewal' : 'Request certificate'}
                   </Button>
                 </div>
-                <label className="flex items-center gap-2 text-xs font-semibold text-muted">
-                  <input
+                <Label className="flex items-center gap-2 text-xs font-semibold text-muted">
+                  <Checkbox
                     checked={redirectHTTP}
                     disabled={disabled}
-                    onChange={(event) => setRedirectHTTP(event.target.checked)}
-                    type="checkbox"
+                    onCheckedChange={(checked) => setRedirectHTTP(checked === true)}
                   />
                   Redirect HTTP to HTTPS on certificate request
-                </label>
+                </Label>
                 {hostEdited && <p className="text-xs text-muted">Save host changes before requesting a certificate.</p>}
                 {!host.enabled && <p className="text-[11px] text-muted">Enable this route before requesting a certificate.</p>}
               </div>
@@ -607,10 +651,10 @@ function HostForm({
       <form onSubmit={submit} onChange={() => setHostEdited(true)}>
         <fieldset disabled={disabled} className="min-w-0">
           <div className="space-y-4 p-5">
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Public domain">
-                <input
-                  className={`field ${autoTLSLocked ? 'text-muted' : ''}`}
+                <Input
+                  className={autoTLSLocked ? 'text-muted' : ''}
                   name="primaryDomain"
                   onChange={(event) => setPrimaryDomain(event.target.value)}
                   placeholder="cloud.example.com"
@@ -620,8 +664,8 @@ function HostForm({
                 />
               </Field>
               <Field label="Domain aliases (optional)">
-                <input
-                  className={`field ${autoTLSLocked ? 'text-muted' : ''}`}
+                <Input
+                  className={autoTLSLocked ? 'text-muted' : ''}
                   defaultValue={host?.domainAliases?.join(', ') ?? ''}
                   name="domainAliases"
                   placeholder="www.cloud.example.com, alt.example.com"
@@ -630,25 +674,24 @@ function HostForm({
               </Field>
             </div>
 
-            {!host && <p className="text-sm text-muted">Visitors start on HTTP. Set up HTTPS with a certificate after saving.</p>}
+            {!host && <p className="text-xs text-muted">After saving, choose “Set up HTTPS” to secure this domain.</p>}
             <div className="border-t pt-4">
               <h3 className="flex items-center gap-2 text-sm font-bold"><Server className="size-4" /> Backend</h3>
-              <p className="mt-1 text-sm text-muted">NGINX connects to this service. Choose HTTPS only if the service itself accepts HTTPS.</p>
+              <p className="mt-1 text-xs text-muted">Use HTTP unless your internal service already accepts HTTPS.</p>
             </div>
             <div className="grid grid-cols-[1fr_6rem] gap-4 sm:grid-cols-[120px_1fr_110px]">
               <Field label="Protocol">
-                <select
-                  className="field"
-                  onChange={(event) => setScheme(event.target.value === 'https' ? 'https' : 'http')}
+                <Select
+                  onValueChange={(value) => { setHostEdited(true); setScheme(value === 'https' ? 'https' : 'http') }}
                   value={scheme}
                 >
-                  <option value="http">HTTP</option>
-                  <option value="https">HTTPS</option>
-                </select>
+                  <SelectItem value="http">HTTP</SelectItem>
+                  <SelectItem value="https">HTTPS</SelectItem>
+                </Select>
               </Field>
               <Field label="Internal IP or hostname" className="col-span-2 row-start-1 sm:col-span-1 sm:row-auto">
-                <input
-                  className="field font-mono text-sm"
+                <Input
+                  className="font-mono text-sm"
                   onChange={(event) => setDestHost(event.target.value)}
                   placeholder="192.168.1.11 or nas.local"
                   required
@@ -657,8 +700,8 @@ function HostForm({
                 />
               </Field>
               <Field label="Port">
-                <input
-                  className="field font-mono text-sm"
+                <Input
+                  className="font-mono text-sm"
                   max="65535"
                   min="1"
                   onChange={(event) => setDestPort(event.target.value)}
@@ -669,10 +712,9 @@ function HostForm({
               </Field>
             </div>
 
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Display name (optional)">
-                <input
-                  className="field"
+                <Input
                   defaultValue={host?.name ?? ''}
                   maxLength={120}
                   name="name"
@@ -681,22 +723,21 @@ function HostForm({
               </Field>
               {!host && writableApps.length > 1 ? (
                 <Field label="Application">
-                  <select
-                    className="field"
+                  <Select
                     value={applicationId}
-                    onChange={(event) => setSelectedApp(event.target.value)}
+                    onValueChange={setSelectedApp}
                     name="applicationId"
                     required
                   >
                     {writableApps.map((application) => (
-                      <option key={application.id} value={application.id}>{application.name}</option>
+                      <SelectItem key={application.id} value={application.id}>{application.name}</SelectItem>
                     ))}
-                  </select>
+                  </Select>
                 </Field>
               ) : !noWritableApps && (
                 <dl className="min-w-0 text-sm">
                   <dt className="font-semibold">Application</dt>
-                  <dd className="mt-2 flex min-h-10 items-center gap-2 wrap-anywhere">
+                  <dd className="mt-2 flex min-h-9 items-center gap-2 wrap-anywhere">
                     {host && <Lock className="size-4 shrink-0 text-muted" aria-hidden="true" />}
                     {host?.application ?? writableApps[0]?.name}
                     {host && <span className="text-xs text-muted">Read only</span>}
@@ -706,36 +747,43 @@ function HostForm({
             </div>
 
             {noWritableApps && (
-              <p className="text-sm text-danger" role="alert">No writable application is assigned to your account.</p>
+              <Alert className="text-sm text-danger">No writable application is assigned to your account.</Alert>
             )}
             {autoTLSLocked && (
-              <p className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-5 text-muted">
+              <Alert role="note" className="border-amber-500/30 bg-amber-500/10 text-xs leading-5 text-muted">
                 Primary domain and aliases cannot be changed while automatic TLS is active. Other settings can still be edited normally.
-              </p>
+              </Alert>
             )}
           </div>
 
-          <details className="group border-t">
-            <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-4 text-sm font-bold">
-              <span className="flex items-center gap-2">
-                <SlidersHorizontal className="size-4" /> Advanced settings
-                {advancedSummary && <span className="font-normal text-xs text-muted">({advancedSummary})</span>}
-              </span>
-              <ChevronDown className="size-4 text-muted transition-transform group-open:rotate-180" />
-            </summary>
-            <div className="space-y-6 border-t bg-background/35 p-5">
-              <div className="grid gap-4 md:grid-cols-3 md:items-end">
+          <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen} className="border-t">
+            <CollapsibleTrigger asChild>
+              <Button type="button" variant="ghost" className="group h-auto w-full justify-between rounded-none px-5 py-4 text-foreground focus-visible:ring-inset">
+                <span className="flex flex-wrap items-center gap-2">
+                  <SlidersHorizontal className="size-4" /> Advanced settings
+                  {advancedSummary && <span className="text-xs font-normal text-muted">{advancedSummary}</span>}
+                </span>
+                <ChevronDown className="size-4 text-muted transition-transform group-data-[state=open]:rotate-180" />
+              </Button>
+            </CollapsibleTrigger>
+            {/* Keep named controls in FormData when the panel is closed. */}
+            <CollapsibleContent
+              forceMount
+              onInvalidCapture={() => setAdvancedOpen(true)}
+              className="space-y-6 border-t bg-background/35 p-5 data-[state=closed]:hidden"
+            >
+              <div className="grid gap-3 sm:grid-cols-3 sm:items-end">
                 {host && (
-                  <label className="flex h-10 items-center gap-3 text-sm font-semibold">
-                    <input defaultChecked={host.enabled} name="enabled" type="checkbox" /> Route enabled
-                  </label>
+                  <Label className="flex min-h-9 items-center gap-2 text-sm">
+                    <Checkbox onCheckedChange={() => setHostEdited(true)} defaultChecked={host.enabled} name="enabled" /> Route enabled
+                  </Label>
                 )}
-                <label className="flex h-10 items-center gap-3 text-sm font-semibold">
-                  <input defaultChecked={host?.securityHeaders ?? true} name="securityHeaders" type="checkbox" /> Add safe security headers
-                </label>
+                <Label className="flex min-h-9 items-center gap-2 text-sm">
+                  <Checkbox onCheckedChange={() => setHostEdited(true)} defaultChecked={host?.securityHeaders ?? true} name="securityHeaders" /> Security headers
+                </Label>
                 <Field label="Maximum request body">
                   <div className="relative">
-                    <input className="field pr-12" defaultValue={host?.maxBodySizeMb ?? 10} max="10240" min="1" name="maxBodySizeMb" type="number" />
+                    <Input className="pr-12" defaultValue={host?.maxBodySizeMb ?? 10} max="10240" min="1" name="maxBodySizeMb" type="number" />
                     <span className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-xs text-muted">MB</span>
                   </div>
                 </Field>
@@ -747,12 +795,12 @@ function HostForm({
                   Enter IPs or CIDRs separated by commas or new lines. Deny rules run first.
                   Leave Allow empty to accept everyone else. For LAN only, enter your LAN subnet under Allow.
                 </p>
-                <div className="grid gap-4 md:grid-cols-2">
+                <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="Allow">
-                    <textarea className="field min-h-20 py-2 font-mono" readOnly={!canManageSecurity} value={allow} onChange={(event) => setAllow(event.target.value)} placeholder="192.168.1.0/24" />
+                    <Textarea className="min-h-20 py-2 font-mono" readOnly={!canManageSecurity} value={allow} onChange={(event) => setAllow(event.target.value)} placeholder="192.168.1.0/24" />
                   </Field>
                   <Field label="Deny">
-                    <textarea className="field min-h-20 py-2 font-mono" readOnly={!canManageSecurity} value={deny} onChange={(event) => setDeny(event.target.value)} placeholder="192.168.1.50" />
+                    <Textarea className="min-h-20 py-2 font-mono" readOnly={!canManageSecurity} value={deny} onChange={(event) => setDeny(event.target.value)} placeholder="192.168.1.50" />
                   </Field>
                 </div>
                 {!canManageSecurity && <p className="text-xs text-muted">Security permission required to edit IP rules.</p>}
@@ -766,19 +814,19 @@ function HostForm({
                     <div className="grid gap-3 rounded-lg border bg-surface p-3 md:grid-cols-[minmax(0,1fr)_100px_110px_auto] md:items-end" key={index}>
                       {index === 0 ? (
                         <Field label="Primary backend (synced above)">
-                          <input className="field font-mono text-sm text-muted" readOnly type="text" value={primaryBackendURL || 'Enter destination above'} />
+                          <Input className="font-mono text-sm text-muted" readOnly type="text" value={primaryBackendURL || 'Enter destination above'} />
                         </Field>
                       ) : (
                         <Field label={`Backend ${index + 1} URL`}>
-                          <input className="field font-mono text-sm" onChange={(event) => updateBackend(index, { url: event.target.value })} placeholder="http://192.168.1.12:8080" required type="url" value={backend.url} />
+                          <Input className="font-mono text-sm" onChange={(event) => updateBackend(index, { url: event.target.value })} placeholder="http://192.168.1.12:8080" required type="url" value={backend.url} />
                         </Field>
                       )}
                       <Field label="Weight">
-                        <input className="field" max="100" min="1" onChange={(event) => updateBackend(index, { weight: Number(event.target.value) })} type="number" value={backend.weight} />
+                        <Input max="100" min="1" onChange={(event) => updateBackend(index, { weight: Number(event.target.value) })} type="number" value={backend.weight} />
                       </Field>
-                      <label className="flex h-10 items-center gap-2 text-sm font-semibold">
-                        <input checked={backend.backup} disabled={backends.length === 1 && !backend.backup} onChange={(event) => updateBackend(index, { backup: event.target.checked })} type="checkbox" /> Backup only
-                      </label>
+                      <Label className="flex h-10 items-center gap-2 text-sm font-semibold">
+                        <Checkbox checked={backend.backup} disabled={backends.length === 1 && !backend.backup} onCheckedChange={(checked) => { setHostEdited(true); updateBackend(index, { backup: checked === true }) }} /> Backup only
+                      </Label>
                       {index > 0 && (
                         <Button aria-label={`Remove backend ${index + 1}`} onClick={() => { setHostEdited(true); setBackends((current) => current.filter((_, backendIndex) => backendIndex !== index)) }} type="button" variant="ghost">
                           <Trash2 className="size-4" />
@@ -790,56 +838,66 @@ function HostForm({
                 <div className="mt-3 flex flex-wrap items-end gap-3">
                   <Button onClick={() => { setHostEdited(true); setBackends((current) => [...current, defaultBackend()]) }} type="button"><Plus className="size-4" /> Add backend</Button>
                   <Field label="Load balancing">
-                    <select className="field min-w-44" defaultValue={host?.loadBalancing ?? 'round_robin'} name="loadBalancing">
-                      <option value="round_robin">Round robin</option>
-                      <option value="least_conn">Least connections</option>
-                      <option value="ip_hash">IP hash</option>
-                    </select>
+                    <Select className="min-w-44" defaultValue={host?.loadBalancing ?? 'round_robin'} name="loadBalancing" onValueChange={() => setHostEdited(true)}>
+                      <SelectItem value="round_robin">Round robin</SelectItem>
+                      <SelectItem value="least_conn">Least connections</SelectItem>
+                      <SelectItem value="ip_hash">IP hash</SelectItem>
+                    </Select>
                   </Field>
                 </div>
               </section>
 
-              <section className="grid gap-4 border-t pt-6 md:grid-cols-2">
-                <div className="rounded-lg border bg-surface p-4">
-                  <label className="flex items-center justify-between gap-4 text-sm font-bold">
+              <section className="grid gap-4 border-t pt-6 sm:grid-cols-2">
+                <Card className="min-w-0 p-4">
+                  <Label className="flex items-center justify-between gap-4 text-sm font-semibold">
                     Rate limiting
-                    <input checked={rateLimitEnabled} onChange={(event) => setRateLimitEnabled(event.target.checked)} type="checkbox" />
-                  </label>
-                  <div className="mt-4 grid sm:grid-cols-3 gap-3">
-                    <Field label="Requests"><input className="field" defaultValue={host?.rateLimit.requests || 60} disabled={!rateLimitEnabled} min="1" name="rateRequests" type="number" /></Field>
-                    <Field label="Period"><select className="field" defaultValue={host?.rateLimit.periodSeconds || 60} disabled={!rateLimitEnabled} name="ratePeriod"><option value="60">Minute</option><option value="1">Second</option></select></Field>
-                    <Field label="Burst"><input className="field" defaultValue={host?.rateLimit.burst ?? 20} disabled={!rateLimitEnabled} min="0" name="rateBurst" type="number" /></Field>
+                    <Checkbox checked={rateLimitEnabled} onCheckedChange={(checked) => { setHostEdited(true); setRateLimitEnabled(checked === true) }} />
+                  </Label>
+                  <div className="mt-4 grid grid-cols-2 gap-3">
+                    <Field label="Requests"><Input defaultValue={host?.rateLimit.requests || 60} disabled={!rateLimitEnabled} min="1" name="rateRequests" type="number" /></Field>
+                    <Field label="Period" className="col-span-2 row-start-2">
+                      <Select
+                        defaultValue={String(host?.rateLimit.periodSeconds || 60)}
+                        onValueChange={() => setHostEdited(true)}
+                        disabled={!rateLimitEnabled}
+                        name="ratePeriod"
+                      >
+                        <SelectItem value="60">Minute</SelectItem>
+                        <SelectItem value="1">Second</SelectItem>
+                      </Select>
+                    </Field>
+                    <Field label="Burst"><Input defaultValue={host?.rateLimit.burst ?? 20} disabled={!rateLimitEnabled} min="0" name="rateBurst" type="number" /></Field>
                   </div>
-                </div>
-                <div className="rounded-lg border bg-surface p-4">
+                </Card>
+                <Card className="min-w-0 p-4">
                   <Field label="Web application firewall">
-                    <select className="field" onChange={(event) => setWafMode(event.target.value as typeof wafMode)} value={wafMode}>
-                      <option value="off">Off</option>
-                      <option value="detect">Detect only</option>
-                      <option value="block">Block requests</option>
-                    </select>
+                    <Select onValueChange={(value) => { setHostEdited(true); setWafMode(value as typeof wafMode) }} value={wafMode}>
+                      <SelectItem value="off">Off</SelectItem>
+                      <SelectItem value="detect">Detect only</SelectItem>
+                      <SelectItem value="block">Block requests</SelectItem>
+                    </Select>
                   </Field>
                   <p className="mt-3 text-xs leading-5 text-muted">Requires ModSecurity and OWASP CRS rules installed on the gateway host.</p>
-                  {wafMode !== 'off' && <div className="mt-3"><Field label="Paranoia level"><input className="field" defaultValue={host?.waf.paranoiaLevel || 1} max="4" min="1" name="wafParanoia" type="number" /></Field></div>}
-                </div>
+                  {wafMode !== 'off' && <div className="mt-3"><Field label="Paranoia level"><Input defaultValue={host?.waf.paranoiaLevel || 1} max="4" min="1" name="wafParanoia" type="number" /></Field></div>}
+                </Card>
               </section>
-            </div>
-          </details>
+            </CollapsibleContent>
+          </Collapsible>
 
         </fieldset>
-        <div className="sticky bottom-0 flex flex-col gap-3 border-t bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="sticky bottom-0 flex flex-col gap-3 border-t bg-surface px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 text-sm wrap-anywhere">
             {busy ? (
-              <p role="status" className="flex items-center gap-2"><LoaderCircle className="size-4 shrink-0 motion-safe:animate-spin" />{busy} for {primaryDomain}…</p>
+              <p role="status" className="flex items-center gap-2"><Spinner aria-hidden="true" />{busy} for {primaryDomain}…</p>
             ) : localError || error ? (
-              <p className="max-h-24 overflow-auto text-danger" role="alert">{localError || (error instanceof APIError ? error.message : 'Could not confirm the change. Check the host before retrying.')}</p>
+              <Alert className="max-h-24 overflow-auto border-danger/30 text-danger">{localError || (error instanceof APIError ? error.message : 'Could not confirm the change. Check the host before retrying.')}</Alert>
             ) : (
               <p className="text-xs text-muted">NGINX validates changes before applying them.</p>
             )}
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
             {host && (
-              <Button disabled={disabled || (!canManageSecurity && Boolean(originalAllow || originalDeny))} className="px-1 text-danger sm:px-3" variant="ghost" onClick={onDelete} type="button">
+              <Button disabled={disabled || (!canManageSecurity && Boolean(originalAllow || originalDeny))} className="px-1 text-danger sm:px-3" variant="ghost" onClick={() => setConfirmation('delete')} type="button">
                 {busy === 'Deleting host' ? 'Deleting…' : 'Delete'}
               </Button>
             )}
@@ -850,6 +908,38 @@ function HostForm({
           </div>
         </div>
       </form>
+
+      {host && confirmation && (
+        <AlertDialog open onOpenChange={(open) => { if (!open) setConfirmation(null) }}>
+          <AlertDialogContent>
+            <AlertDialogTitle className="text-lg font-semibold tracking-tight">
+              {deleting ? 'Delete proxy host?' : 'Remove IP allowlist?'}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-sm leading-6 text-muted wrap-anywhere">
+              {deleting ? (
+                <>NGINX will stop routing traffic for <strong className="text-foreground">{host.primaryDomain}</strong>
+                  {host.domainAliases?.length ? ' and its aliases' : ''} once the new configuration is applied. The backend service will keep running.</>
+              ) : (
+                <>Saving these changes will allow all IP addresses except those on the deny list to access <strong className="text-foreground">{confirmation.primaryDomain}</strong>.</>
+              )}
+            </AlertDialogDescription>
+            <div className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <AlertDialogCancel asChild><Button type="button">Cancel</Button></AlertDialogCancel>
+              <AlertDialogAction asChild>
+                <Button
+                  variant="destructive"
+                  disabled={disabled}
+                  onClick={() => deleting ? onDelete?.() : onSubmit(confirmation)}
+                  type="button"
+                >
+                  {deleting && <Trash2 className="size-4" />}
+                  {deleting ? 'Delete host' : 'Remove allowlist and save'}
+                </Button>
+              </AlertDialogAction>
+            </div>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
     </>
   )
 }
@@ -865,13 +955,11 @@ function SectionTitle({ icon: Icon, title, description }: { icon: typeof Server;
 
 function EmptyHosts() {
   return (
-    <div className="grid min-h-72 place-items-center p-8 text-center">
-      <div>
-        <div className="mx-auto grid size-12 place-items-center rounded-xl border bg-background"><Network className="size-5" /></div>
-        <h3 className="mt-4 font-bold">No proxy hosts yet</h3>
-        <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-muted">Add a domain and point it to an internal IP and port. NGINX configuration validates and applies automatically.</p>
-      </div>
-    </div>
+    <Empty className="min-h-64">
+      <Network className="size-7 text-muted" />
+      <h3 className="font-semibold">No proxy hosts yet</h3>
+      <p className="max-w-sm text-sm text-muted">Add a domain and point it to an internal IP and port.</p>
+    </Empty>
   )
 }
 
@@ -897,7 +985,7 @@ function ActionBanner({
     const failed = status === 'failed' || status === 'rolled_back'
     const waiting = pendingDeploymentStatuses.has(status)
     return (
-      <Card role={failed ? 'alert' : 'status'} className={`border-l-4 p-4 wrap-anywhere ${failed ? 'border-l-red-500' : waiting ? 'border-l-amber-400' : 'border-l-emerald-400'}`}>
+      <Alert role={failed ? 'alert' : 'status'} className={`border-l-4 p-4 wrap-anywhere ${failed ? 'border-l-red-500' : waiting ? 'border-l-amber-400' : 'border-l-emerald-400'}`}>
         {dismiss}
         <p className="text-sm font-bold">
           {status === 'rolled_back'
@@ -922,7 +1010,7 @@ function ActionBanner({
         {failed && (
           <Link className="mt-2 inline-block text-xs font-semibold underline" to="/">Open Overview</Link>
         )}
-      </Card>
+      </Alert>
     )
   }
 
@@ -936,16 +1024,16 @@ function ActionBanner({
     const offerSSL = currentHost.enabled && currentHost.canWrite && currentHost.tlsMode === 'off'
       && applications?.some((app) => app.id === currentHost.applicationId && app.canManageSecurity)
     return (
-      <Card role="status" className="grid grid-cols-[auto_1fr_auto] items-center gap-3 sm:flex border-emerald-500/30 bg-emerald-500/5 px-4 py-3 text-sm">
+      <Alert role="status" className="grid grid-cols-[auto_1fr_auto] items-center gap-3 sm:flex border-emerald-500/30 bg-emerald-500/5 px-4 py-3 text-sm">
         <span className="size-2 rounded-full bg-emerald-500" />
         <p className="min-w-0 flex-1 wrap-anywhere"><strong>{currentHost.primaryDomain}</strong> {currentHost.enabled ? 'is active on NGINX.' : 'saved as disabled.'}</p>
         {offerSSL && <Button className="col-span-full row-start-2" onClick={() => onEdit(currentHost.id)}><Lock className="size-4" /> Set up HTTPS</Button>}
         {dismiss}
-      </Card>
+      </Alert>
     )
   }
   return (
-    <Card role={failed ? 'alert' : 'status'} className={`border-l-4 p-4 wrap-anywhere ${failed ? 'border-l-red-500' : 'border-l-amber-400'}`}>
+    <Alert role={failed ? 'alert' : 'status'} className={`border-l-4 p-4 wrap-anywhere ${failed ? 'border-l-red-500' : 'border-l-amber-400'}`}>
       {dismiss}
       <p className="text-sm font-bold">
         {deploymentStatus === 'rolled_back'
@@ -962,14 +1050,14 @@ function ActionBanner({
       {failed && (
         <Link className="mt-2 inline-block text-xs font-semibold underline" to="/">Open Overview</Link>
       )}
-    </Card>
+    </Alert>
   )
 }
 
 function GatewayDeploymentBanner({ deployment }: { deployment: Deployment }) {
   const failed = deployment.status === 'failed'
   return (
-    <Card role={failed ? 'alert' : 'status'} className={`border-l-4 p-4 wrap-anywhere ${failed ? 'border-l-red-500' : 'border-l-amber-400'}`}>
+    <Alert role={failed ? 'alert' : 'status'} className={`border-l-4 p-4 wrap-anywhere ${failed ? 'border-l-red-500' : 'border-l-amber-400'}`}>
       <p className="text-sm font-bold">
         {failed ? 'Latest gateway deployment failed' : 'Gateway deployment retrying'}
       </p>
@@ -982,24 +1070,19 @@ function GatewayDeploymentBanner({ deployment }: { deployment: Deployment }) {
       {failed && (
         <Link className="mt-2 inline-block text-xs font-semibold underline" to="/">Open Overview</Link>
       )}
-    </Card>
+    </Alert>
   )
 }
 
 function ConfigurationBadge({ host }: { host: ProxyHost }) {
-  const labels: Record<ProxyHost['configurationStatus'], string> = {
-    active: 'active',
-    applying: 'applying',
-    failed: 'failed',
-    pending: 'pending',
-    retrying: 'retrying',
-  }
   const tone = host.configurationStatus === 'active' ? 'success' : host.configurationStatus === 'failed' ? 'danger' : 'warning'
-  return <Badge className="w-fit capitalize" title={host.configurationError} tone={tone}>{labels[host.configurationStatus]}</Badge>
+  if (!host.enabled && host.configurationStatus === 'active') return <Badge>Disabled</Badge>
+  const badge = <Badge className="capitalize" tabIndex={host.configurationError ? 0 : undefined} tone={tone}>{host.configurationStatus}</Badge>
+  return host.configurationError ? <Tooltip content={host.configurationError}>{badge}</Tooltip> : badge
 }
 
 function Field({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
-  return <label className={`min-w-0 text-sm font-semibold ${className}`}>{label}<span className="mt-2 block">{children}</span></label>
+  return <Label className={`min-w-0 text-sm font-semibold ${className}`}>{label}<span className="mt-2 block">{children}</span></Label>
 }
 
 function formatCertificateExpiry(expiresAt: string, checkedAt: number) {

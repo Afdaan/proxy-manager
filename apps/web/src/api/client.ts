@@ -70,6 +70,7 @@ export interface Application {
   name: string
   slug: string
   canWrite: boolean
+  canManageSecurity: boolean
 }
 
 export interface ProxyHost {
@@ -84,6 +85,7 @@ export interface ProxyHost {
   loadBalancing: 'round_robin' | 'least_conn' | 'ip_hash'
   tlsMode: string
   wafMode: string
+  accessRestricted: boolean
   rateLimitEnabled: boolean
   canWrite: boolean
   configurationStatus: 'pending' | 'applying' | 'retrying' | 'active' | 'failed'
@@ -100,6 +102,7 @@ export interface UpstreamInput {
 }
 
 export interface CreateProxyHostInput {
+  access?: { allowedCidrs: string[]; deniedCidrs: string[] }
   applicationId: string
   name: string
   primaryDomain: string
@@ -220,6 +223,13 @@ export function createProxyHost(input: CreateProxyHostInput): Promise<CreateProx
     method: 'POST',
     body: JSON.stringify(input),
   })
+}
+
+export function getHostRequests(id: string) {
+  return request<{
+    enabled: boolean
+    entries?: Array<{ time: string; host: string; method: string; status: number; seconds: number }>
+  }>(`/api/v1/proxy-hosts/${encodeURIComponent(id)}/requests`)
 }
 
 export async function getProxyHost(proxyHostId: string): Promise<ProxyHostDetail> {

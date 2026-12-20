@@ -36,6 +36,6 @@ export function buildUpstreamURL(scheme: 'http' | 'https', rawHost: string, rawP
   return port ? `${scheme}://${formattedHost}:${port}` : `${scheme}://${formattedHost}`
 }
 
-export function parseDomainAliases(raw: string): string[] {
+export function splitEntries(raw: string): string[] {
   return raw.split(/[\s,]+/).map((value) => value.trim()).filter(Boolean)
 }

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -47,4 +48,14 @@ func TestWriteProxyHostErrorUsesValidationSentinelOnly(t *testing.T) {
 			t.Fatalf("leaked internal database error: %s", recorder.Body.String())
 		}
 	})
+}
+
+func TestProxyRequestsRejectsNonAdmin(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/proxy-hosts/example/requests", nil)
+	req = req.WithContext(context.WithValue(req.Context(), authContextKey{}, authContext{}))
+	resp := httptest.NewRecorder()
+	Server{}.proxyRequests(resp, req)
+	if resp.Code != http.StatusForbidden {
+		t.Fatalf("unexpected status %d", resp.Code)
+	}
 }

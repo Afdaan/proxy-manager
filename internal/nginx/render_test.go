@@ -178,3 +178,47 @@ func bundleHostPath(t *testing.T, bundle Bundle, primaryDomain string) string {
 	t.Fatalf("host file for %q not found", primaryDomain)
 	return ""
 }
+
+func TestAccessListProtectsProxyWithoutBlockingACME(t *testing.T) {
+	config := testGatewayConfig()
+	site := &config.Sites[0]
+	site.TLS.RedirectHTTP = false
+	site.Access = model.AccessPolicy{AllowedCIDRs: []string{"192.168.1.0/24"}, DeniedCIDRs: []string{"192.168.1.50"}}
+	render := func() string {
+		t.Helper()
+		bundle, err := (Renderer{}).Render(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(strings.Fields(string(bundleFile(t, bundle, bundleHostPath(t, bundle, "billing.example.com")))), " ")
+	}
+	host := render()
+	if strings.Count(host, "location / { deny 192.168.1.50; allow 192.168.1.0/24; deny all;") != 2 || strings.Count(host, "deny all;") != 2 {
+		t.Fatalf("expected deny first inside HTTP and HTTPS proxy locations only: %s", host)
+	}
+	site.Access.AllowedCIDRs = nil
+	site.TLS.Ready = false
+	host = render()
+	if strings.Contains(host, "deny all;") || !strings.Contains(host, "location / { deny 192.168.1.50;") || !strings.Contains(host, "location ^~ /.well-known/acme-challenge/") {
+		t.Fatalf("deny-only rule or challenge route incorrect: %s", host)
+	}
+}
+
+func TestRequestLogIsOptIn(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		bundle, err := (Renderer{TrafficLogs: enabled}).Render(testGatewayConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		runtime := string(bundleFile(t, bundle, "globals/00-runtime.conf"))
+		host := string(bundleFile(t, bundle, bundleHostPath(t, bundle, "billing.example.com")))
+		if strings.Contains(runtime, "log_format pm_requests escape=json") != enabled || strings.Contains(host, "access_log /var/log/nginx/proxy-manager.log pm_requests;") != enabled {
+			t.Fatalf("unexpected log configuration for enabled=%t", enabled)
+		}
+		for _, field := range []string{"$request_uri", "$args", "$remote_addr", "$http_cookie", "$http_authorization"} {
+			if strings.Contains(runtime, field) {
+				t.Errorf("unexpected field %s", field)
+			}
+		}
+	}
+}

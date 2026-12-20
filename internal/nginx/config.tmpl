@@ -7,6 +7,9 @@ include {{ .HostsGlob }};
 {{ end }}
 
 {{ define "runtime" -}}
+{{ if .TrafficLogs }}
+log_format pm_requests escape=json '{"site":"$server_name","host":"$host","time":"$time_iso8601","method":"$request_method","status":$status,"seconds":$request_time}';
+{{ end }}
 # Shared WebSocket connection handling.
 map $http_upgrade $connection_upgrade {
     default upgrade;
@@ -56,6 +59,9 @@ server {
     listen 80;
     listen [::]:80;
     server_name {{ join .Domains " " }};
+{{ if .TrafficLogs }}
+    access_log /var/log/nginx/proxy-manager.log pm_requests;
+{{ end }}
 
     location ^~ /.well-known/acme-challenge/ {
         root {{ .ACMEWebroot }};
@@ -76,6 +82,9 @@ server {
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
     server_name {{ join .Domains " " }};
+{{ if .TrafficLogs }}
+    access_log /var/log/nginx/proxy-manager.log pm_requests;
+{{ end }}
 
     ssl_certificate {{ .Certificate }};
     ssl_certificate_key {{ .PrivateKey }};
@@ -89,15 +98,6 @@ server {
 
 {{ define "proxyLocation" -}}
     client_max_body_size {{ .MaxBodySizeMB }}m;
-{{ range .Access.DeniedCIDRs -}}
-    deny {{ . }};
-{{ end -}}
-{{ range .Access.AllowedCIDRs -}}
-    allow {{ . }};
-{{ end -}}
-{{ if .Access.AllowedCIDRs -}}
-    deny all;
-{{ end -}}
 {{ if ne .Geo.Mode "off" -}}
     if ($geo_denied_{{ .DirectiveID }}) { return 403; }
 {{ end -}}
@@ -115,6 +115,15 @@ server {
 {{ end }}
 
     location / {
+{{ range .Access.DeniedCIDRs -}}
+        deny {{ . }};
+{{ end -}}
+{{ range .Access.AllowedCIDRs -}}
+        allow {{ . }};
+{{ end -}}
+{{ if .Access.AllowedCIDRs -}}
+        deny all;
+{{ end -}}
 {{ if .RateLimit.Enabled -}}
         limit_req zone=rate_{{ .DirectiveID }} burst={{ .RateLimit.Burst }}{{ if .RateLimit.NoDelay }} nodelay{{ end }};
         limit_req_status {{ .RateLimit.RejectStatus }};

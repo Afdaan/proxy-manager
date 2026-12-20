@@ -345,7 +345,7 @@ func (store *Store) ResetManagedUserPassword(ctx context.Context, actorUserID, t
 
 func (store *Store) listAllApplications(ctx context.Context) ([]Application, error) {
 	rows, err := store.Pool.Query(ctx, `
-		SELECT id, name, slug, true
+		SELECT id, name, slug, true, true
 		FROM applications
 		ORDER BY name`)
 	if err != nil {
@@ -355,7 +355,7 @@ func (store *Store) listAllApplications(ctx context.Context) ([]Application, err
 	applications := make([]Application, 0)
 	for rows.Next() {
 		var application Application
-		if err := rows.Scan(&application.ID, &application.Name, &application.Slug, &application.CanWrite); err != nil {
+		if err := rows.Scan(&application.ID, &application.Name, &application.Slug, &application.CanWrite, &application.CanManageSecurity); err != nil {
 			return nil, fmt.Errorf("scan access application: %w", err)
 		}
 		applications = append(applications, application)

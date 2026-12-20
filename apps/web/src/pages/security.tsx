@@ -22,7 +22,7 @@ const modules = [
   {
     icon: Ban,
     name: 'Network access',
-    description: 'Explicit CIDR allowlists and denylists rendered into each virtual host.',
+    description: 'Open Proxy hosts and expand Advanced settings to allow or deny IP addresses and networks.',
   },
 ]
 

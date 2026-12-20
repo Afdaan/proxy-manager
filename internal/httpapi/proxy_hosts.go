@@ -3,8 +3,10 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -21,6 +23,7 @@ type createProxyHostRequest struct {
 	Upstreams       []model.Upstream      `json:"upstreams"`
 	LoadBalancing   string                `json:"loadBalancing"`
 	RateLimit       model.RateLimitPolicy `json:"rateLimit"`
+	Access          *model.AccessPolicy   `json:"access"`
 	WAF             model.WAFPolicy       `json:"waf"`
 	SecurityHeaders *bool                 `json:"securityHeaders"`
 	MaxBodySizeMB   int                   `json:"maxBodySizeMb"`
@@ -34,6 +37,7 @@ type updateProxyHostRequest struct {
 	Upstreams       []model.Upstream      `json:"upstreams"`
 	LoadBalancing   string                `json:"loadBalancing"`
 	RateLimit       model.RateLimitPolicy `json:"rateLimit"`
+	Access          *model.AccessPolicy   `json:"access"`
 	WAF             model.WAFPolicy       `json:"waf"`
 	SecurityHeaders bool                  `json:"securityHeaders"`
 	MaxBodySizeMB   int                   `json:"maxBodySizeMb"`
@@ -112,6 +116,7 @@ func (server Server) createProxyHost(response http.ResponseWriter, request *http
 		LoadBalancing:   input.LoadBalancing,
 		RateLimit:       input.RateLimit,
 		WAF:             input.WAF,
+		Access:          input.Access,
 		SecurityHeaders: securityHeaders,
 		MaxBodySizeMB:   input.MaxBodySizeMB,
 		RequestID:       requestIDFromContext(request.Context()),
@@ -140,6 +145,7 @@ func (server Server) updateProxyHost(response http.ResponseWriter, request *http
 		LoadBalancing:   input.LoadBalancing,
 		RateLimit:       input.RateLimit,
 		WAF:             input.WAF,
+		Access:          input.Access,
 		SecurityHeaders: input.SecurityHeaders,
 		MaxBodySizeMB:   input.MaxBodySizeMB,
 		Version:         input.Version,
@@ -308,7 +314,7 @@ func (server Server) writeProxyHostError(response http.ResponseWriter, request *
 	}
 	switch {
 	case errors.Is(err, store.ErrForbidden):
-		writeError(response, http.StatusForbidden, "permission_denied", "proxy host write permission required")
+		writeError(response, http.StatusForbidden, "permission_denied", "insufficient permission for this proxy host operation")
 	case errors.Is(err, store.ErrNotFound):
 		writeError(response, http.StatusNotFound, "proxy_host_not_found", "proxy host not found")
 	case errors.Is(err, store.ErrStaleVersion):
@@ -340,4 +346,37 @@ func safeCertificateError(err error) string {
 	default:
 		return "Certificate issuance failed; check gateway agent logs for details."
 	}
+}
+
+func (server Server) proxyRequests(w http.ResponseWriter, r *http.Request) {
+	auth := r.Context().Value(authContextKey{}).(authContext)
+	if !auth.Session.User.PlatformAdmin {
+		writeError(w, http.StatusForbidden, "permission_denied", "platform administrator permission required")
+		return
+	}
+	host, err := server.Store.GetProxyHost(r.Context(), auth.Session.User.ID, r.PathValue("proxyHostID"))
+	if server.writeProxyHostError(w, r, err) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://agent/v1/requests/"+url.PathEscape(host.PrimaryDomain), nil)
+	if err != nil {
+		server.internalError(w, r, err)
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+server.Reconciler.AgentToken)
+	res, err := server.Reconciler.client.Do(req)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "agent_unavailable", "gateway unavailable")
+		return
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		writeError(w, http.StatusBadGateway, "logs_unavailable", "request log unavailable")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.Copy(w, io.LimitReader(res.Body, 256<<10))
 }

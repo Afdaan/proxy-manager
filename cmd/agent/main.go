@@ -23,7 +23,7 @@ func main() {
 
 	webroot := valueOrDefault("PROXY_MANAGER_ACME_WEBROOT", "/var/lib/proxy-manager/acme")
 	applier := &agent.Applier{
-		Renderer:         nginx.Renderer{ACMEWebroot: webroot},
+		Renderer:         nginx.Renderer{ACMEWebroot: webroot, TrafficLogs: os.Getenv("PROXY_MANAGER_TRAFFIC_LOGS") == "true"},
 		Runner:           agent.ExecRunner{},
 		StateDir:         valueOrDefault("PROXY_MANAGER_STATE_DIR", "/var/lib/proxy-manager"),
 		ActiveConfigPath: valueOrDefault("PROXY_MANAGER_ACTIVE_CONFIG", "/etc/nginx/proxy-manager/active.conf"),

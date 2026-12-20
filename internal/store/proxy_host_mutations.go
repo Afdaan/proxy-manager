@@ -43,6 +43,7 @@ type UpdateProxyHostParams struct {
 	LoadBalancing   string
 	RateLimit       model.RateLimitPolicy
 	WAF             model.WAFPolicy
+	Access          *model.AccessPolicy
 	SecurityHeaders bool
 	MaxBodySizeMB   int
 	Version         int64
@@ -137,6 +138,18 @@ func (store *Store) UpdateProxyHost(ctx context.Context, userID string, params U
 		SecurityHeaders: params.SecurityHeaders,
 		MaxBodySizeMB:   params.MaxBodySizeMB,
 	}
+	if params.Access != nil {
+		if err := requireSecurityWrite(ctx, transaction, userID, current.ApplicationID); err != nil {
+			return CreateProxyHostResult{}, err
+		}
+		// Omitting a list preserves it. Only an explicit empty array clears it.
+		if params.Access.AllowedCIDRs != nil {
+			site.Access.AllowedCIDRs = params.Access.AllowedCIDRs
+		}
+		if params.Access.DeniedCIDRs != nil {
+			site.Access.DeniedCIDRs = params.Access.DeniedCIDRs
+		}
+	}
 	if err := site.Validate(); err != nil {
 		return CreateProxyHostResult{}, validationError(err)
 	}
@@ -156,6 +169,7 @@ func (store *Store) UpdateProxyHost(ctx context.Context, userID string, params U
 		    load_balancing = $7,
 		    security_headers = $8,
 		    max_body_size_mb = $9,
+		    access_policy = $11,
 		    version = version + 1,
 		    updated_at = now()
 		WHERE id = $1 AND version = $10`,
@@ -169,6 +183,7 @@ func (store *Store) UpdateProxyHost(ctx context.Context, userID string, params U
 		site.SecurityHeaders,
 		site.MaxBodySizeMB,
 		params.Version,
+		site.Access,
 	)
 	if err != nil {
 		if isProxyHostUniqueViolation(err) {
@@ -261,6 +276,11 @@ func (store *Store) DeleteProxyHost(ctx context.Context, userID string, params D
 	}
 	if current.Version != params.Version {
 		return DeleteProxyHostResult{}, ErrStaleVersion
+	}
+	if len(current.Access.AllowedCIDRs)+len(current.Access.DeniedCIDRs) > 0 {
+		if err := requireSecurityWrite(ctx, transaction, userID, current.ApplicationID); err != nil {
+			return DeleteProxyHostResult{}, err
+		}
 	}
 	command, err := transaction.Exec(ctx, "DELETE FROM proxy_hosts WHERE id = $1 AND version = $2", params.ID, params.Version)
 	if err != nil {

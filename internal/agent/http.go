@@ -19,6 +19,7 @@ type HTTPHandler struct {
 func (handler HTTPHandler) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", handler.health)
+	mux.HandleFunc("GET /v1/requests/{domain}", handler.authorize(handler.requests))
 	mux.HandleFunc("POST /v1/deployments/validate", handler.authorize(handler.validate))
 	mux.HandleFunc("POST /v1/deployments/apply", handler.authorize(handler.apply))
 	mux.HandleFunc("POST /v1/deployments/rollback", handler.authorize(handler.rollback))

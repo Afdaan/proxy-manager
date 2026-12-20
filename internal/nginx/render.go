@@ -21,6 +21,7 @@ import (
 const defaultRevisionsRoot = "/var/lib/proxy-manager/revisions"
 
 type Renderer struct {
+	TrafficLogs   bool
 	ACMEWebroot   string
 	RevisionsRoot string
 }
@@ -47,6 +48,7 @@ type rootData struct {
 }
 
 type siteData struct {
+	TrafficLogs bool
 	model.Site
 	UpstreamName string
 	DirectiveID  string
@@ -110,7 +112,7 @@ func (renderer Renderer) RenderAt(config model.GatewayConfig, revisionDir string
 	}
 	bundle.Files = append(bundle.Files, File{Path: "nginx.conf", Contents: root})
 
-	runtimeConfig, err := executeTemplate("runtime", nil)
+	runtimeConfig, err := executeTemplate("runtime", renderer)
 	if err != nil {
 		return Bundle{}, err
 	}
@@ -184,6 +186,7 @@ func (renderer Renderer) prepareSite(site model.Site) (siteData, error) {
 	upstreamName := "pm_" + strings.ReplaceAll(site.ID, "-", "_")
 	prepared := siteData{
 		Site:         site,
+		TrafficLogs:  renderer.TrafficLogs,
 		UpstreamName: upstreamName,
 		DirectiveID:  strings.ReplaceAll(site.ID, "-", "_"),
 		UpstreamURL:  parsed.Scheme + "://" + upstreamName,

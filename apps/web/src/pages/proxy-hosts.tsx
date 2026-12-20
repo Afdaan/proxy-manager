@@ -9,10 +9,12 @@ import {
   deleteProxyHost,
   getApplications,
   getDeployments,
+  getHostRequests,
   getProxyHost,
   getProxyHosts,
   requestAutomaticCertificate,
   updateProxyHost,
+  type Application,
   type CreateProxyHostInput,
   type CreateProxyHostResult,
   type Deployment,
@@ -20,11 +22,12 @@ import {
   type ProxyHostDetail,
   type UpdateProxyHostInput,
   type UpstreamInput,
+  type User,
 } from '../api/client'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
-import { buildUpstreamURL, isIPv6Literal, parseDomainAliases, parseUpstreamURL } from '../lib/proxy-host-form'
+import { buildUpstreamURL, isIPv6Literal, parseUpstreamURL, splitEntries } from '../lib/proxy-host-form'
 
 const defaultBackend = (): UpstreamInput => ({
   url: '',
@@ -231,6 +234,7 @@ export function ProxyHostsPage() {
               id: detailQuery.data.id,
               input: {
                 enabled: input.enabled,
+                access: input.access,
                 name: input.name,
                 primaryDomain: input.primaryDomain,
                 domainAliases: input.domainAliases,
@@ -245,6 +249,10 @@ export function ProxyHostsPage() {
             })}
           />
         )
+      )}
+
+      {editingHostID && detailQuery.data && queryClient.getQueryData<User>(['session'])?.platformAdmin && (
+        <RequestLog key={editingHostID} id={editingHostID} />
       )}
 
       <Card className="overflow-hidden">
@@ -292,6 +300,7 @@ export function ProxyHostsPage() {
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Badge>{host.tlsMode}</Badge>
+                  {host.accessRestricted && <Badge title="Check deployment status to confirm enforcement">IP rules</Badge>}
                   {host.wafMode !== 'off' && <Badge tone="success">WAF {host.wafMode}</Badge>}
                   {host.rateLimitEnabled && <Badge tone="success">Rate limit</Badge>}
                 </div>
@@ -320,6 +329,53 @@ export function ProxyHostsPage() {
   )
 }
 
+function RequestLog({ id }: { id: string }) {
+  const [errorsOnly, setErrorsOnly] = useState(false)
+  const log = useQuery({
+    queryKey: ['host-requests', id],
+    queryFn: () => getHostRequests(id),
+    enabled: false,
+    retry: false,
+    gcTime: 0,
+  })
+  const rows = log.data?.entries?.filter((entry) => !errorsOnly || entry.status >= 400)
+  return (
+    <Card className="space-y-3 p-5">
+      <div className="flex flex-wrap items-center gap-3">
+        <h3 className="mr-auto text-sm font-bold">Recent requests</h3>
+        {log.data?.enabled && (
+          <label className="flex items-center gap-2 text-xs">
+            <input type="checkbox" checked={errorsOnly} onChange={(event) => setErrorsOnly(event.target.checked)} />
+            HTTP errors only
+          </label>
+        )}
+        <Button disabled={log.isFetching} onClick={() => void log.refetch()}>
+          {log.isFetching ? 'Loading…' : log.data ? 'Refresh' : 'Load requests'}
+        </Button>
+      </div>
+      {log.isError ? <p role="alert" className="text-sm text-danger">Cannot read the gateway log.</p>
+        : log.data && !log.data.enabled ? <p className="text-sm text-muted">Request logging is disabled on this gateway.</p>
+          : rows && (rows.length ? (
+            <div className="max-h-72 overflow-auto">
+              <table className="w-full text-left font-mono text-xs">
+                <caption className="pb-2 text-left text-muted">Up to 50 entries from the last 128 KiB of the gateway log</caption>
+                <thead><tr>{['Time', 'Host', 'Method', 'Status', 'Duration'].map((label) => <th className="pr-4" key={label}>{label}</th>)}</tr></thead>
+                <tbody>{rows.map((entry, index) => (
+                  <tr key={index} className="border-t">
+                    <td className="whitespace-nowrap py-2 pr-4">{new Date(entry.time).toLocaleString()}</td>
+                    <td className="pr-4">{entry.host}</td>
+                    <td className="pr-4">{entry.method}</td>
+                    <td className={entry.status >= 400 ? 'text-danger' : ''}>{entry.status}</td>
+                    <td>{Math.round(entry.seconds * 1000)} ms</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ) : <p className="text-sm text-muted">No matching requests in the latest log sample.</p>)}
+    </Card>
+  )
+}
+
 function HostForm({
   applications,
   disabled,
@@ -331,7 +387,7 @@ function HostForm({
   onDelete,
   onSubmit,
 }: {
-  applications: Array<{ id: string; name: string; canWrite: boolean }>
+  applications: Application[]
   disabled: boolean
   error: Error | null
   host?: ProxyHostDetail
@@ -342,6 +398,14 @@ function HostForm({
   onSubmit: (input: HostFormInput) => void
 }) {
   const writableApps = useMemo(() => applications.filter((application) => application.canWrite), [applications])
+  const [selectedApp, setSelectedApp] = useState('')
+  const applicationId = host?.applicationId ?? (selectedApp || writableApps[0]?.id || '')
+  const canManageSecurity = applications.some((app) => app.id === applicationId && app.canManageSecurity)
+  const originalAllow = host?.access.allowedCidrs?.join('\n') ?? ''
+  const originalDeny = host?.access.deniedCidrs?.join('\n') ?? ''
+  const [allow, setAllow] = useState(originalAllow)
+  const [deny, setDeny] = useState(originalDeny)
+  const accessChanged = allow !== originalAllow || deny !== originalDeny
   const initialDestination = parseUpstreamURL(host?.upstreams[0]?.url)
 
   const [primaryDomain, setPrimaryDomain] = useState(host?.primaryDomain ?? '')
@@ -367,10 +431,11 @@ function HostForm({
     const items: string[] = []
     if (host && !host.enabled) items.push('Disabled')
     if (backends.length > 1) items.push(`${backends.length} backends`)
+    if (allow.trim() || deny.trim()) items.push('IP rules')
     if (rateLimitEnabled) items.push('Rate limit')
     if (wafMode !== 'off') items.push(`WAF ${wafMode}`)
     return items.join(' · ')
-  }, [backends.length, host, rateLimitEnabled, wafMode])
+  }, [allow, deny, backends.length, host, rateLimitEnabled, wafMode])
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -379,6 +444,17 @@ function HostForm({
       setLocalError('Enter a hostname or IP without a port in the destination field; put the port in the Port field.')
       return
     }
+    if (accessChanged && !canManageSecurity) {
+      setLocalError('Select an application where you can manage IP rules or reset the rules.')
+      return
+    }
+    const allowedCidrs = splitEntries(allow)
+    const deniedCidrs = splitEntries(deny)
+    if ((allow.trim() && !allowedCidrs.length) || (deny.trim() && !deniedCidrs.length)) {
+      setLocalError('Enter an IP or CIDR, or leave the field blank.')
+      return
+    }
+    if (accessChanged && originalAllow && !allowedCidrs.length && !window.confirm('Removing the allowlist opens this route to everyone except denied addresses. Continue?')) return
     setLocalError('')
     const form = new FormData(event.currentTarget)
     const normalizedPrimary = primaryDomain.trim()
@@ -388,11 +464,12 @@ function HostForm({
     ))
 
     onSubmit({
-      applicationId: host?.applicationId ?? String(form.get('applicationId') ?? ''),
+      applicationId,
+      access: accessChanged ? { allowedCidrs, deniedCidrs } : undefined,
       enabled: host ? form.get('enabled') === 'on' : true,
       name: displayName,
       primaryDomain: normalizedPrimary,
-      domainAliases: parseDomainAliases(String(form.get('domainAliases') ?? '')),
+      domainAliases: splitEntries(String(form.get('domainAliases') ?? '')),
       upstreams: updatedBackends,
       loadBalancing: String(form.get('loadBalancing') ?? host?.loadBalancing ?? 'round_robin') as CreateProxyHostInput['loadBalancing'],
       rateLimit: {
@@ -493,7 +570,8 @@ function HostForm({
             <Field label="Application">
               <select
                 className="field"
-                defaultValue={host?.applicationId ?? writableApps[0]?.id}
+                value={applicationId}
+                onChange={(event) => setSelectedApp(event.target.value)}
                 disabled={Boolean(host) || noWritableApps}
                 name="applicationId"
                 required
@@ -579,7 +657,7 @@ function HostForm({
                       </>
                     )}
                   </div>
-                  {host.tls.mode !== 'custom' && (
+                  {host.tls.mode !== 'custom' && canManageSecurity && (
                     <div className="flex flex-col items-start gap-2 sm:items-end">
                       <div className="flex flex-wrap items-center gap-2">
                         <input
@@ -616,6 +694,24 @@ function HostForm({
                 </div>
               </section>
             )}
+
+            <fieldset className="space-y-3 border-t pt-4">
+              <legend className="text-sm font-bold">IP access rules</legend>
+              <p className="text-xs leading-5 text-muted">
+                Enter IPs or CIDRs separated by commas or new lines. Deny rules run first.
+                Leave Allow empty to accept everyone else. For LAN only, enter your LAN subnet under Allow.
+              </p>
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field label="Allow">
+                  <textarea className="field min-h-20 py-2 font-mono" readOnly={!canManageSecurity} value={allow} onChange={(event) => setAllow(event.target.value)} placeholder="192.168.1.0/24" />
+                </Field>
+                <Field label="Deny">
+                  <textarea className="field min-h-20 py-2 font-mono" readOnly={!canManageSecurity} value={deny} onChange={(event) => setDeny(event.target.value)} placeholder="192.168.1.50" />
+                </Field>
+              </div>
+              {!canManageSecurity && <p className="text-xs text-muted">Security permission required to edit IP rules.</p>}
+              {accessChanged && <Button type="button" onClick={() => { setAllow(originalAllow); setDeny(originalDeny) }}>Reset IP rules</Button>}
+            </fieldset>
 
             <section className="border-t pt-6">
               <SectionTitle icon={Server} title="Backend pool" description="Most homelab services only need one backend. Add extra backends only when replicating the same service." />
@@ -696,7 +792,7 @@ function HostForm({
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
             {host && (
-              <Button disabled={disabled} onClick={onDelete} type="button">
+              <Button disabled={disabled || (!canManageSecurity && Boolean(originalAllow || originalDeny))} onClick={onDelete} type="button">
                 <Trash2 className="size-4" /> Delete
               </Button>
             )}

@@ -13,10 +13,11 @@ import (
 )
 
 type Application struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Slug     string `json:"slug"`
-	CanWrite bool   `json:"canWrite"`
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	Slug              string `json:"slug"`
+	CanWrite          bool   `json:"canWrite"`
+	CanManageSecurity bool   `json:"canManageSecurity"`
 }
 
 type ProxyHost struct {
@@ -31,6 +32,7 @@ type ProxyHost struct {
 	LoadBalancing       string `json:"loadBalancing"`
 	TLSMode             string `json:"tlsMode"`
 	WAFMode             string `json:"wafMode"`
+	AccessRestricted    bool   `json:"accessRestricted"`
 	RateLimitEnabled    bool   `json:"rateLimitEnabled"`
 	CanWrite            bool   `json:"canWrite"`
 	ConfigurationStatus string `json:"configurationStatus"`
@@ -47,6 +49,7 @@ type CreateProxyHostParams struct {
 	LoadBalancing   string
 	RateLimit       model.RateLimitPolicy
 	WAF             model.WAFPolicy
+	Access          *model.AccessPolicy
 	SecurityHeaders bool
 	MaxBodySizeMB   int
 	RequestID       string
@@ -61,32 +64,25 @@ type CreateProxyHostResult struct {
 
 func (store *Store) ListApplications(ctx context.Context, userID string) ([]Application, error) {
 	rows, err := store.Pool.Query(ctx, `
-		SELECT applications.id, applications.name, applications.slug,
-		       EXISTS (
-		           SELECT 1
-		           FROM application_memberships memberships
-		           JOIN role_permissions ON role_permissions.role_id = memberships.role_id
-		           WHERE memberships.application_id = applications.id
-		             AND memberships.user_id = $1
-		             AND role_permissions.permission_name = 'proxy_hosts.write'
-		       ) OR EXISTS (
-		           SELECT 1
-		           FROM user_platform_roles platform_roles
-		           JOIN role_permissions ON role_permissions.role_id = platform_roles.role_id
-		           WHERE platform_roles.user_id = $1
-		             AND role_permissions.permission_name = 'platform.admin'
-		       ) AS can_write
-		FROM applications
-		WHERE EXISTS (
-		    SELECT 1 FROM application_memberships
-		    WHERE application_id = applications.id AND user_id = $1
-		) OR EXISTS (
-		    SELECT 1
-		    FROM user_platform_roles
-		    JOIN role_permissions ON role_permissions.role_id = user_platform_roles.role_id
-		    WHERE user_platform_roles.user_id = $1
-		      AND role_permissions.permission_name = 'platform.admin'
+		WITH viewer AS (
+		    SELECT EXISTS (
+		        SELECT 1 FROM user_platform_roles p
+		        JOIN role_permissions rp ON rp.role_id = p.role_id
+		        WHERE p.user_id = $1 AND rp.permission_name = 'platform.admin'
+		    ) AS admin
 		)
+		SELECT applications.id, applications.name, applications.slug,
+		       viewer.admin OR EXISTS (
+		           SELECT 1 FROM role_permissions
+		           WHERE role_id = m.role_id AND permission_name = 'proxy_hosts.write'
+		       ),
+		       viewer.admin OR EXISTS (
+		           SELECT 1 FROM role_permissions
+		           WHERE role_id = m.role_id AND permission_name = 'security.write'
+		       )
+		FROM applications CROSS JOIN viewer
+		LEFT JOIN application_memberships m ON m.application_id = applications.id AND m.user_id = $1
+		WHERE viewer.admin OR m.user_id IS NOT NULL
 		ORDER BY applications.name`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list applications: %w", err)
@@ -96,7 +92,7 @@ func (store *Store) ListApplications(ctx context.Context, userID string) ([]Appl
 	applications := make([]Application, 0)
 	for rows.Next() {
 		var application Application
-		if err := rows.Scan(&application.ID, &application.Name, &application.Slug, &application.CanWrite); err != nil {
+		if err := rows.Scan(&application.ID, &application.Name, &application.Slug, &application.CanWrite, &application.CanManageSecurity); err != nil {
 			return nil, fmt.Errorf("scan application: %w", err)
 		}
 		applications = append(applications, application)
@@ -121,6 +117,8 @@ func (store *Store) ListProxyHosts(ctx context.Context, userID string) ([]ProxyH
 		       COALESCE(proxy_hosts.tls_policy->>'mode', 'off'),
 		       COALESCE(proxy_hosts.waf_policy->>'mode', 'off'),
 		       COALESCE((proxy_hosts.rate_limit_policy->>'enabled')::boolean, false),
+		       COALESCE(jsonb_array_length(proxy_hosts.access_policy->'allowedCidrs'), 0) > 0
+		       OR COALESCE(jsonb_array_length(proxy_hosts.access_policy->'deniedCidrs'), 0) > 0,
 		       CASE
 		           WHEN proxy_hosts.desired_generation = 0 THEN 'pending'
 		           WHEN gateway_state.active_generation IS NOT NULL
@@ -200,6 +198,7 @@ func (store *Store) ListProxyHosts(ctx context.Context, userID string) ([]ProxyH
 			&host.TLSMode,
 			&host.WAFMode,
 			&host.RateLimitEnabled,
+			&host.AccessRestricted,
 			&host.ConfigurationStatus,
 			&host.ConfigurationError,
 			&host.CanWrite,
@@ -241,6 +240,9 @@ func (store *Store) CreateProxyHost(ctx context.Context, userID string, params C
 		SecurityHeaders: params.SecurityHeaders,
 		MaxBodySizeMB:   params.MaxBodySizeMB,
 	}
+	if params.Access != nil {
+		site.Access = *params.Access
+	}
 	if err := site.Validate(); err != nil {
 		return CreateProxyHostResult{}, validationError(err)
 	}
@@ -267,11 +269,17 @@ func (store *Store) CreateProxyHost(ctx context.Context, userID string, params C
 		return CreateProxyHostResult{}, ErrForbidden
 	}
 
+	if params.Access != nil {
+		if err := requireSecurityWrite(ctx, transaction, userID, params.ApplicationID); err != nil {
+			return CreateProxyHostResult{}, err
+		}
+	}
+
 	tlsPolicy, _ := json.Marshal(model.TLSPolicy{Mode: "off", RedirectHTTP: true})
 	rateLimitPolicy, _ := json.Marshal(site.RateLimit)
 	wafPolicy, _ := json.Marshal(site.WAF)
 	geoPolicy, _ := json.Marshal(model.GeoPolicy{Mode: "off"})
-	accessPolicy, _ := json.Marshal(model.AccessPolicy{})
+	accessPolicy, _ := json.Marshal(site.Access)
 
 	_, err = transaction.Exec(ctx, `
 		INSERT INTO proxy_hosts (
@@ -381,6 +389,17 @@ func (store *Store) CreateProxyHost(ctx context.Context, userID string, params C
 
 func validationError(err error) error {
 	return fmt.Errorf("%w: %w", ErrValidation, err)
+}
+
+func requireSecurityWrite(ctx context.Context, tx pgx.Tx, userID, applicationID string) error {
+	allowed, err := hasApplicationPermission(ctx, tx, userID, applicationID, "security.write")
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrForbidden
+	}
+	return nil
 }
 
 func hasApplicationPermission(ctx context.Context, transaction pgx.Tx, userID, applicationID, permission string) (bool, error) {

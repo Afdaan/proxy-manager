@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildUpstreamURL, isIPv6Literal, parseDomainAliases, parseUpstreamURL } from './proxy-host-form'
+import { buildUpstreamURL, isIPv6Literal, parseUpstreamURL, splitEntries } from './proxy-host-form'
 
 describe('proxy-host-form helpers', () => {
   it('parses and rebuilds IPv4, hostname, and IPv6 upstream URLs', () => {
@@ -30,12 +30,16 @@ describe('proxy-host-form helpers', () => {
     expect(buildUpstreamURL('http', 'nas:8080', '')).toBe('http://nas:8080')
   })
 
+  it('keeps addresses and prefixes intact across lines and commas', () => {
+    expect(splitEntries('192.168.1.0/24, 10.0.0.7\n2001:db8::1')).toEqual(['192.168.1.0/24', '10.0.0.7', '2001:db8::1'])
+  })
+
   it('splits comma and whitespace separated aliases cleanly', () => {
-    expect(parseDomainAliases('www.example.com,  app.example.com\napi.example.com ')).toEqual([
+    expect(splitEntries('www.example.com,  app.example.com\napi.example.com ')).toEqual([
       'www.example.com',
       'app.example.com',
       'api.example.com',
     ])
-    expect(parseDomainAliases('')).toEqual([])
+    expect(splitEntries('')).toEqual([])
   })
 })

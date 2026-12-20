@@ -123,3 +123,15 @@ func TestSiteValidateRejectsAllBackupUpstreams(t *testing.T) {
 		t.Fatalf("expected pool with one non-backup upstream to pass, got %v", err)
 	}
 }
+
+func TestAccessPolicyAddresses(t *testing.T) {
+	policy := AccessPolicy{AllowedCIDRs: []string{" 192.168.1.0/24 ", "2001:db8::1"}, DeniedCIDRs: []string{"192.168.1.50", "fd00::/64"}}
+	if err := policy.Validate(); err != nil || policy.AllowedCIDRs[0] != "192.168.1.0/24" {
+		t.Fatalf("valid IP rules: %+v, %v", policy, err)
+	}
+	for _, value := range []string{"", "all", "10.0.0.5/24", "10.0.0.1; deny all", "fe80::1%eth0", "::ffff:192.0.2.1", "192.0.2.0/33"} {
+		if (AccessPolicy{DeniedCIDRs: []string{value}}).Validate() == nil {
+			t.Errorf("accepted invalid rule %q", value)
+		}
+	}
+}

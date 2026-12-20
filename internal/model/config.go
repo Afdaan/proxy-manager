@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/mail"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -400,9 +401,21 @@ func containsControlChar(value string) bool {
 }
 
 func (policy AccessPolicy) Validate() error {
-	for _, cidr := range append(slices.Clone(policy.AllowedCIDRs), policy.DeniedCIDRs...) {
-		if _, _, err := net.ParseCIDR(cidr); err != nil {
-			return fmt.Errorf("invalid CIDR %q", cidr)
+	for _, entries := range [][]string{policy.AllowedCIDRs, policy.DeniedCIDRs} {
+		for i, raw := range entries {
+			value := strings.TrimSpace(raw)
+			if ip, err := netip.ParseAddr(value); err == nil && ip.Zone() == "" && !ip.Is4In6() {
+				entries[i] = ip.String()
+				continue
+			}
+			prefix, err := netip.ParsePrefix(value)
+			if err != nil || prefix.Addr().Is4In6() {
+				return fmt.Errorf("invalid IP or CIDR %q", value)
+			}
+			if prefix != prefix.Masked() {
+				return fmt.Errorf("use %s for the network or %s for a single IP", prefix.Masked(), prefix.Addr())
+			}
+			entries[i] = prefix.String()
 		}
 	}
 	return nil

@@ -38,6 +38,7 @@ func (server Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/proxy-hosts", server.authenticate(server.proxyHosts))
 	mux.HandleFunc("POST /api/v1/proxy-hosts", server.authenticate(server.requireCSRF(server.createProxyHost)))
 	mux.HandleFunc("GET /api/v1/proxy-hosts/{proxyHostID}", server.authenticate(server.proxyHost))
+	mux.HandleFunc("GET /api/v1/proxy-hosts/{proxyHostID}/requests", server.authenticate(server.proxyRequests))
 	mux.HandleFunc("PUT /api/v1/proxy-hosts/{proxyHostID}", server.authenticate(server.requireCSRF(server.updateProxyHost)))
 	mux.HandleFunc("DELETE /api/v1/proxy-hosts/{proxyHostID}", server.authenticate(server.requireCSRF(server.deleteProxyHost)))
 	mux.HandleFunc("POST /api/v1/proxy-hosts/{proxyHostID}/certificate", server.authenticate(server.requireCSRF(server.issueAutomaticCertificate)))

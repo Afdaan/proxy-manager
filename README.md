@@ -114,6 +114,74 @@ the default active configuration and skips unrelated certificates.
    with HTTPS on port 443. Host detail reads actual certificate expiry from the
    agent.
 
+## IP access rules
+
+Open **Proxy hosts** and expand **Advanced settings**. Owners and security
+administrators can set rules at creation or edit time. Enter individual IPv4
+or IPv6 addresses or network CIDRs. Deny rules take priority. With an empty
+allowlist, all other addresses can connect. For LAN-only access, allow the
+actual LAN subnet, for example `192.168.1.0/24`.
+
+Rules apply to proxied traffic. The HTTP certificate challenge remains public.
+Check deployment status before relying on a change. NGINX uses the client IP
+it sees. If a router or another proxy replaces the source IP with its own LAN
+address, a LAN allowlist may admit internet traffic. Verify from outside the LAN.
+
+## Gateway settings and request logs
+
+For the single-VM installation, keep server settings in the Compose `.env`
+and agent settings in `/etc/proxy-manager/agent.env`. Keep both private.
+The server listens on loopback by default. Restrict the dashboard virtual
+host to the LAN or VPN separately from public proxy hosts.
+
+| Agent setting | Default | Purpose |
+| --- | --- | --- |
+| `PROXY_MANAGER_TRAFFIC_LOGS` | `false` | Enable the request viewer for managed virtual hosts |
+| `PROXY_MANAGER_ACME_WEBROOT` | `/var/lib/proxy-manager/acme` | HTTP challenge directory shared by Certbot and NGINX |
+| `PROXY_MANAGER_STATE_DIR` | `/var/lib/proxy-manager` | Revision storage and crash recovery |
+
+To opt in, set `PROXY_MANAGER_TRAFFIC_LOGS=true` in the agent environment.
+Restart the agent and apply a new gateway revision. Confirm deployment
+succeeded. Repeat with `false` to stop logging. Restarting the agent alone
+does not change the active NGINX configuration.
+
+When enabled, managed hosts use `/var/log/nginx/proxy-manager.log` **instead of
+inherited access logs**. Check that local log rotation covers this file and
+that any existing monitoring still receives the fields it needs. The format
+records the primary domain, requested host, timestamp, HTTP method, status
+and duration. It excludes request paths, query strings, headers and client IPs.
+
+Platform admins can open **Proxy hosts → Edit → Load requests**. Each refresh
+samples the last 128 KiB of the current file and returns at most 50 completed
+entries for that primary domain, including its aliases. **HTTP errors only**
+filters this sample to 4xx and 5xx responses. Detailed NGINX errors stay on the
+gateway because they can contain sensitive request data.
+
+## Backup and recovery on Proxmox
+
+Use a whole-VM backup for a dedicated gateway with local storage. In Proxmox,
+schedule a backup of the gateway VM to protected storage outside the host.
+Include every disk containing the PostgreSQL volume, the Compose project,
+`/etc/proxy-manager`, `/var/lib/proxy-manager`, `/etc/nginx`, and
+`/etc/letsencrypt`. External volumes and excluded disks require separate
+backups. Treat backups as secrets because they include TLS keys and sessions.
+
+1. Choose a quiet period between deployments and renewals. For an online
+   snapshot, verify the guest agent and filesystem freeze work. A stopped
+   backup requires planned downtime for all public routes.
+2. Restore a test copy under a **new VM ID** with its network disconnected.
+   Leave the original VM and router rules untouched. Keep automatic renewal
+   isolated from public DNS and ACME during the test.
+3. From the guest console, check `docker compose ps` in the project directory,
+   `systemctl is-active proxy-manager-agent nginx`, `sudo nginx -t`, and
+   `curl -fsS http://127.0.0.1:8080/api/v1/health`. Verify the dashboard
+   lists the expected routes, IP rules and certificate dates on an isolated
+   test network. Test a representative route against a reachable test backend.
+4. For actual recovery, confirm the original gateway is offline before
+   reconnecting its replacement with the original LAN address. Verify HTTP,
+   HTTPS and renewal scheduling before directing public traffic to it.
+   Keep the original VM available for rollback.
+
 ## Access management
 
 The bootstrap account is the first platform administrator. Platform

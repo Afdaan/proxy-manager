@@ -679,24 +679,30 @@ function HostForm({
                   placeholder={primaryDomain.trim() || 'Defaults to primary domain'}
                 />
               </Field>
-              <Field label="Application">
-                <select
-                  className="field"
-                  value={applicationId}
-                  onChange={(event) => setSelectedApp(event.target.value)}
-                  disabled={Boolean(host) || noWritableApps}
-                  name="applicationId"
-                  required
-                >
-                  {host ? (
-                    <option value={host.applicationId}>{host.application}</option>
-                  ) : (
-                    writableApps.map((application) => (
+              {!host && writableApps.length > 1 ? (
+                <Field label="Application">
+                  <select
+                    className="field"
+                    value={applicationId}
+                    onChange={(event) => setSelectedApp(event.target.value)}
+                    name="applicationId"
+                    required
+                  >
+                    {writableApps.map((application) => (
                       <option key={application.id} value={application.id}>{application.name}</option>
-                    ))
-                  )}
-                </select>
-              </Field>
+                    ))}
+                  </select>
+                </Field>
+              ) : !noWritableApps && (
+                <dl className="min-w-0 text-sm">
+                  <dt className="font-semibold">Application</dt>
+                  <dd className="mt-2 flex min-h-10 items-center gap-2 wrap-anywhere">
+                    {host && <Lock className="size-4 shrink-0 text-muted" aria-hidden="true" />}
+                    {host?.application ?? writableApps[0]?.name}
+                    {host && <span className="text-xs text-muted">Read only</span>}
+                  </dd>
+                </dl>
+              )}
             </div>
 
             {noWritableApps && (

@@ -47,7 +47,11 @@ export function DashboardPage() {
   const retryMutation = useMutation({
     mutationFn: createDeployment,
     onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['deployments'] })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['deployments'] }),
+        queryClient.invalidateQueries({ queryKey: ['proxy-hosts'] }),
+        queryClient.invalidateQueries({ queryKey: ['overview'] }),
+      ])
     },
   })
   const overview = overviewQuery.data ?? emptyOverview

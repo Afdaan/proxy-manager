@@ -530,7 +530,7 @@ func loadDeploymentUpstreams(ctx context.Context, transaction pgx.Tx, sites map[
 		FROM upstreams
 		JOIN proxy_hosts ON proxy_hosts.id = upstreams.proxy_host_id
 		WHERE proxy_hosts.enabled = true
-		ORDER BY proxy_hosts.primary_domain, upstreams.created_at, upstreams.id`)
+		ORDER BY proxy_hosts.primary_domain, upstreams.backup ASC, upstreams.position, upstreams.created_at, upstreams.id`)
 	if err != nil {
 		return fmt.Errorf("load deployment upstreams: %w", err)
 	}

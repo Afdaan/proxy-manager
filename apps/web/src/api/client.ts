@@ -117,6 +117,7 @@ export interface CreateProxyHostInput {
   waf: {
     mode: 'off' | 'detect' | 'block'
     paranoiaLevel: number
+    excludedRuleIds?: string[]
   }
   securityHeaders: boolean
   maxBodySizeMb: number

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/afdaan/proxy-manager/internal/model"
@@ -86,7 +87,7 @@ func (store *Store) GetProxyHost(ctx context.Context, userID, proxyHostID string
 
 func (store *Store) UpdateProxyHost(ctx context.Context, userID string, params UpdateProxyHostParams) (CreateProxyHostResult, error) {
 	if params.Version < 1 {
-		return CreateProxyHostResult{}, errors.New("version must be at least 1")
+		return CreateProxyHostResult{}, validationError(errors.New("version must be at least 1"))
 	}
 	transaction, err := store.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -111,23 +112,36 @@ func (store *Store) UpdateProxyHost(ctx context.Context, userID string, params U
 		return CreateProxyHostResult{}, ErrStaleVersion
 	}
 
+	name := strings.TrimSpace(params.Name)
+	if name == "" {
+		if primaryDomain, err := model.NormalizeDomain(params.PrimaryDomain); err == nil {
+			name = primaryDomain
+		}
+	}
+	wafPolicyInput := params.WAF
+	if wafPolicyInput.ExcludedRuleIDs == nil {
+		wafPolicyInput.ExcludedRuleIDs = current.WAF.ExcludedRuleIDs
+	}
 	site := model.Site{
 		ID:              "proxy-host",
-		Name:            strings.TrimSpace(params.Name),
+		Name:            name,
 		Enabled:         params.Enabled,
 		Domains:         append([]string{params.PrimaryDomain}, params.DomainAliases...),
 		Upstreams:       params.Upstreams,
 		LoadBalancing:   params.LoadBalancing,
 		TLS:             current.TLS,
 		RateLimit:       params.RateLimit,
-		WAF:             params.WAF,
+		WAF:             wafPolicyInput,
 		Geo:             current.Geo,
 		Access:          current.Access,
 		SecurityHeaders: params.SecurityHeaders,
 		MaxBodySizeMB:   params.MaxBodySizeMB,
 	}
 	if err := site.Validate(); err != nil {
-		return CreateProxyHostResult{}, err
+		return CreateProxyHostResult{}, validationError(err)
+	}
+	if current.TLS.Mode == "automatic" && current.TLS.Ready && automaticTLSDomainsChanged(current.PrimaryDomain, current.DomainAliases, site.Domains) {
+		return CreateProxyHostResult{}, validationError(errors.New("domains cannot be changed while automatic TLS is active"))
 	}
 
 	rateLimitPolicy, _ := json.Marshal(site.RateLimit)
@@ -224,7 +238,7 @@ func (store *Store) UpdateProxyHost(ctx context.Context, userID string, params U
 
 func (store *Store) DeleteProxyHost(ctx context.Context, userID string, params DeleteProxyHostParams) (DeleteProxyHostResult, error) {
 	if params.Version < 1 {
-		return DeleteProxyHostResult{}, errors.New("version must be at least 1")
+		return DeleteProxyHostResult{}, validationError(errors.New("version must be at least 1"))
 	}
 	transaction, err := store.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -339,6 +353,9 @@ func loadProxyHostDetail(ctx context.Context, transaction pgx.Tx, proxyHostID st
 	detail.Geo = site.Geo
 	detail.Access = site.Access
 
+	detail.DomainAliases = make([]string, 0)
+	detail.Upstreams = make([]model.Upstream, 0)
+
 	rows, err := transaction.Query(ctx, `
 		SELECT domain
 		FROM proxy_host_domains
@@ -365,7 +382,7 @@ func loadProxyHostDetail(ctx context.Context, transaction pgx.Tx, proxyHostID st
 		SELECT url, weight, max_fails, fail_after_seconds, backup
 		FROM upstreams
 		WHERE proxy_host_id = $1
-		ORDER BY created_at, id`, proxyHostID)
+		ORDER BY backup ASC, position, created_at, id`, proxyHostID)
 	if err != nil {
 		return ProxyHostDetail{}, fmt.Errorf("list proxy host upstreams: %w", err)
 	}
@@ -403,15 +420,15 @@ func replaceProxyHostUpstreams(ctx context.Context, transaction pgx.Tx, proxyHos
 	if _, err := transaction.Exec(ctx, "DELETE FROM upstreams WHERE proxy_host_id = $1", proxyHostID); err != nil {
 		return fmt.Errorf("clear proxy host upstreams: %w", err)
 	}
-	for _, upstream := range upstreams {
+	for index, upstream := range upstreams {
 		upstreamID, err := randomUUID()
 		if err != nil {
 			return err
 		}
 		if _, err := transaction.Exec(ctx, `
-			INSERT INTO upstreams (id, proxy_host_id, url, weight, max_fails, fail_after_seconds, backup)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			upstreamID, proxyHostID, upstream.URL, upstream.Weight, upstream.MaxFails, upstream.FailAfter, upstream.Backup); err != nil {
+			INSERT INTO upstreams (id, proxy_host_id, url, weight, max_fails, fail_after_seconds, backup, position)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			upstreamID, proxyHostID, upstream.URL, upstream.Weight, upstream.MaxFails, upstream.FailAfter, upstream.Backup, index); err != nil {
 			return fmt.Errorf("insert proxy host upstream: %w", err)
 		}
 	}
@@ -421,6 +438,13 @@ func replaceProxyHostUpstreams(ctx context.Context, transaction pgx.Tx, proxyHos
 func isProxyHostUniqueViolation(err error) bool {
 	var databaseError *pgconn.PgError
 	return errors.As(err, &databaseError) && databaseError.Code == "23505"
+}
+
+func automaticTLSDomainsChanged(currentPrimary string, currentAliases, nextDomains []string) bool {
+	if len(nextDomains) == 0 || currentPrimary != nextDomains[0] {
+		return true
+	}
+	return !slices.Equal(currentAliases, nextDomains[1:])
 }
 
 func firstUpstreamURL(upstreams []model.Upstream) string {

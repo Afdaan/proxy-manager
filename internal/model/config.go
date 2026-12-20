@@ -127,6 +127,9 @@ func (site *Site) Validate() error {
 	if site.Name == "" || len(site.Name) > 120 {
 		return errors.New("name must contain 1 to 120 characters")
 	}
+	if containsControlChar(site.Name) {
+		return errors.New("name must not contain control characters")
+	}
 	if len(site.Domains) == 0 {
 		return errors.New("at least one domain is required")
 	}
@@ -154,6 +157,7 @@ func (site *Site) Validate() error {
 	if site.Enabled && len(site.Upstreams) == 0 {
 		return errors.New("enabled sites require at least one upstream")
 	}
+	hasPrimary := false
 	upstreamScheme := ""
 	for index := range site.Upstreams {
 		scheme, err := site.Upstreams[index].Validate()
@@ -164,6 +168,12 @@ func (site *Site) Validate() error {
 			return errors.New("all upstreams in one site must use the same scheme")
 		}
 		upstreamScheme = scheme
+		if !site.Upstreams[index].Backup {
+			hasPrimary = true
+		}
+	}
+	if len(site.Upstreams) > 0 && !hasPrimary {
+		return errors.New("at least one non-backup upstream is required")
 	}
 
 	if site.LoadBalancing == "" {
@@ -225,6 +235,26 @@ func (upstream *Upstream) Validate() (string, error) {
 	}
 	if parsed.Path != "" && parsed.Path != "/" {
 		return "", errors.New("upstream base paths are not supported yet")
+	}
+	if strings.HasSuffix(parsed.Host, ":") {
+		return "", errors.New("upstream port must be between 1 and 65535")
+	}
+	hostname := parsed.Hostname()
+	if hostname == "" || strings.ContainsAny(hostname, " \t\r\n;{}'\"$`") {
+		return "", errors.New("invalid upstream host")
+	}
+	if strings.Contains(hostname, ":") {
+		if net.ParseIP(hostname) == nil {
+			return "", errors.New("invalid upstream IPv6 host")
+		}
+	} else if !isValidHostname(hostname) {
+		return "", errors.New("invalid upstream host")
+	}
+	if portText := parsed.Port(); portText != "" {
+		port, err := strconv.Atoi(portText)
+		if err != nil || port < 1 || port > 65535 {
+			return "", errors.New("upstream port must be between 1 and 65535")
+		}
 	}
 	if upstream.Weight == 0 {
 		upstream.Weight = 1
@@ -339,6 +369,34 @@ func (policy *GeoPolicy) Validate() error {
 		return errors.New("country policy requires at least one country")
 	}
 	return nil
+}
+
+func isValidHostname(host string) bool {
+	host = strings.TrimSuffix(host, ".")
+	if host == "" || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func containsControlChar(value string) bool {
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 func (policy AccessPolicy) Validate() error {

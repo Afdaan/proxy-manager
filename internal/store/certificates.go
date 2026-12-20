@@ -30,7 +30,7 @@ type CertificatePreparation struct {
 
 func (store *Store) PrepareAutomaticCertificate(ctx context.Context, userID string, params PrepareCertificateParams) (CertificatePreparation, error) {
 	if params.Version < 1 {
-		return CertificatePreparation{}, errors.New("version must be at least 1")
+		return CertificatePreparation{}, validationError(errors.New("version must be at least 1"))
 	}
 	transaction, err := store.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -63,7 +63,7 @@ func (store *Store) PrepareAutomaticCertificate(ctx context.Context, userID stri
 		RedirectHTTP: true,
 	}
 	if err := policy.Validate(); err != nil {
-		return CertificatePreparation{}, err
+		return CertificatePreparation{}, validationError(err)
 	}
 	encodedPolicy, _ := json.Marshal(policy)
 	command, err := transaction.Exec(ctx, `

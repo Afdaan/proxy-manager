@@ -130,7 +130,10 @@ func (store *Store) ListProxyHosts(ctx context.Context, userID string) ([]ProxyH
 		           ELSE 'applying'
 		       END,
 		       CASE
-		           WHEN latest_deployment.status IN ('failed', 'retrying')
+		           WHEN (proxy_hosts.desired_generation = 0
+		                 OR gateway_state.active_generation IS NULL
+		                 OR proxy_hosts.desired_generation > gateway_state.active_generation)
+		                AND latest_deployment.status IN ('failed', 'retrying')
 		               THEN COALESCE(latest_deployment.error_message, '')
 		           ELSE ''
 		       END,
@@ -162,7 +165,7 @@ func (store *Store) ListProxyHosts(ctx context.Context, userID string) ([]ProxyH
 		LEFT JOIN LATERAL (
 		    SELECT url, COUNT(*) OVER () AS upstream_count FROM upstreams
 		    WHERE proxy_host_id = proxy_hosts.id
-		    ORDER BY created_at, id
+		    ORDER BY backup ASC, position, created_at, id
 		    LIMIT 1
 		) upstreams ON true
 		WHERE EXISTS (
@@ -213,12 +216,18 @@ func (store *Store) ListProxyHosts(ctx context.Context, userID string) ([]ProxyH
 }
 
 func (store *Store) CreateProxyHost(ctx context.Context, userID string, params CreateProxyHostParams) (CreateProxyHostResult, error) {
+	params.ApplicationID = strings.TrimSpace(params.ApplicationID)
+	if params.ApplicationID == "" {
+		return CreateProxyHostResult{}, validationError(errors.New("applicationId is required"))
+	}
 	params.Name = strings.TrimSpace(params.Name)
-	if params.Name == "" || len(params.Name) > 120 {
-		return CreateProxyHostResult{}, errors.New("name must contain 1 to 120 characters")
+	if params.Name == "" {
+		if primaryDomain, err := model.NormalizeDomain(params.PrimaryDomain); err == nil {
+			params.Name = primaryDomain
+		}
 	}
 	if len(params.Upstreams) == 0 {
-		return CreateProxyHostResult{}, errors.New("at least one upstream is required")
+		return CreateProxyHostResult{}, validationError(errors.New("at least one upstream is required"))
 	}
 	site := model.Site{
 		ID:              "proxy-host",
@@ -233,7 +242,7 @@ func (store *Store) CreateProxyHost(ctx context.Context, userID string, params C
 		MaxBodySizeMB:   params.MaxBodySizeMB,
 	}
 	if err := site.Validate(); err != nil {
-		return CreateProxyHostResult{}, err
+		return CreateProxyHostResult{}, validationError(err)
 	}
 	domain := site.Domains[0]
 	hostID, err := randomUUID()
@@ -300,14 +309,14 @@ func (store *Store) CreateProxyHost(ctx context.Context, userID string, params C
 			return CreateProxyHostResult{}, fmt.Errorf("insert proxy host domain: %w", err)
 		}
 	}
-	for _, upstream := range site.Upstreams {
+	for index, upstream := range site.Upstreams {
 		upstreamID, err := randomUUID()
 		if err != nil {
 			return CreateProxyHostResult{}, err
 		}
 		if _, err := transaction.Exec(ctx, `
-			INSERT INTO upstreams (id, proxy_host_id, url, weight, max_fails, fail_after_seconds, backup)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`, upstreamID, hostID, upstream.URL, upstream.Weight, upstream.MaxFails, upstream.FailAfter, upstream.Backup); err != nil {
+			INSERT INTO upstreams (id, proxy_host_id, url, weight, max_fails, fail_after_seconds, backup, position)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, upstreamID, hostID, upstream.URL, upstream.Weight, upstream.MaxFails, upstream.FailAfter, upstream.Backup, index); err != nil {
 			return CreateProxyHostResult{}, fmt.Errorf("insert upstream: %w", err)
 		}
 	}
@@ -368,6 +377,10 @@ func (store *Store) CreateProxyHost(ctx context.Context, userID string, params C
 		Deployment: deployment,
 		Config:     config,
 	}, nil
+}
+
+func validationError(err error) error {
+	return fmt.Errorf("%w: %w", ErrValidation, err)
 }
 
 func hasApplicationPermission(ctx context.Context, transaction pgx.Tx, userID, applicationID, permission string) (bool, error) {

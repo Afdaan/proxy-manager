@@ -292,18 +292,11 @@ func (server Server) writeProxyHostError(response http.ResponseWriter, request *
 		writeError(response, http.StatusConflict, "stale_version", "proxy host changed; reload before saving")
 	case errors.Is(err, store.ErrConflict):
 		writeError(response, http.StatusConflict, "domain_conflict", "domain is already assigned")
-	case isValidationError(err):
-		writeError(response, http.StatusBadRequest, "invalid_proxy_host", err.Error())
+	case errors.Is(err, store.ErrValidation):
+		message := strings.TrimPrefix(err.Error(), store.ErrValidation.Error()+": ")
+		writeError(response, http.StatusBadRequest, "invalid_proxy_host", message)
 	default:
 		server.internalError(response, request, err)
 	}
 	return true
-}
-
-func isValidationError(err error) bool {
-	message := err.Error()
-	return strings.Contains(message, "must ") ||
-		strings.Contains(message, "invalid ") ||
-		strings.Contains(message, "not supported") ||
-		strings.Contains(message, "scheme")
 }

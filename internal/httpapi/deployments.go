@@ -46,7 +46,7 @@ func (server Server) createDeployment(response http.ResponseWriter, request *htt
 		return
 	}
 	status := http.StatusCreated
-	if deployment.Status == "retrying" {
+	if deployment.Status != "succeeded" {
 		status = http.StatusAccepted
 	}
 	writeJSON(response, status, map[string]any{"deployment": deployment})

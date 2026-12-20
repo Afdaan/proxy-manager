@@ -18,6 +18,7 @@ var (
 	ErrNotFound           = errors.New("resource not found")
 	ErrSelfAccessChange   = errors.New("administrators cannot remove their own access")
 	ErrStaleVersion       = errors.New("resource changed since it was loaded")
+	ErrValidation         = errors.New("validation failed")
 )
 
 type Store struct {

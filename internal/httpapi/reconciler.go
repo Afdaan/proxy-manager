@@ -18,10 +18,19 @@ import (
 
 const gatewayReconcileLockID = 742198534
 
+type CertificateInfo struct {
+	Exists    bool      `json:"exists"`
+	ExpiresAt time.Time `json:"expiresAt,omitempty"`
+	NotBefore time.Time `json:"notBefore,omitempty"`
+	Domains   []string  `json:"domains,omitempty"`
+	Issuer    string    `json:"issuer,omitempty"`
+}
+
 type Reconciler struct {
 	AgentToken string
 	Store      *store.Store
 	client     *http.Client
+	certClient *http.Client
 	serial     chan struct{}
 	wake       chan struct{}
 }
@@ -40,6 +49,7 @@ func NewReconciler(dataStore *store.Store, agentSocket, agentToken string) *Reco
 		AgentToken: agentToken,
 		Store:      dataStore,
 		client:     newAgentClient(agentSocket),
+		certClient: newAgentClientWithTimeout(agentSocket, 150*time.Second),
 		serial:     make(chan struct{}, 1),
 		wake:       make(chan struct{}, 1),
 	}
@@ -143,7 +153,7 @@ func (reconciler *Reconciler) IssueCertificate(ctx context.Context, domains []st
 	request.Header.Set("Authorization", "Bearer "+reconciler.AgentToken)
 	request.Header.Set("Content-Type", "application/json")
 
-	response, err := reconciler.client.Do(request)
+	response, err := reconciler.certClient.Do(request)
 	if err != nil {
 		return &agentCallError{err: fmt.Errorf("agent unavailable: %w", err), retryable: true}
 	}
@@ -160,6 +170,36 @@ func (reconciler *Reconciler) IssueCertificate(ctx context.Context, domains []st
 		message = responseError.Error
 	}
 	return errors.New(message)
+}
+
+func (reconciler *Reconciler) CertificateStatus(ctx context.Context, domain string) (CertificateInfo, error) {
+	if reconciler.AgentToken == "" {
+		return CertificateInfo{}, errors.New("agent token is not configured")
+	}
+	payload, err := json.Marshal(map[string]string{"domain": domain})
+	if err != nil {
+		return CertificateInfo{}, fmt.Errorf("encode certificate status request: %w", err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://agent/v1/certificates/status", bytes.NewReader(payload))
+	if err != nil {
+		return CertificateInfo{}, fmt.Errorf("create certificate status request: %w", err)
+	}
+	request.Header.Set("Authorization", "Bearer "+reconciler.AgentToken)
+	request.Header.Set("Content-Type", "application/json")
+
+	response, err := reconciler.client.Do(request)
+	if err != nil {
+		return CertificateInfo{}, fmt.Errorf("agent unavailable: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return CertificateInfo{}, fmt.Errorf("agent returned status %d", response.StatusCode)
+	}
+	var info CertificateInfo
+	if err := json.NewDecoder(io.LimitReader(response.Body, 32<<10)).Decode(&info); err != nil {
+		return CertificateInfo{}, fmt.Errorf("decode certificate status: %w", err)
+	}
+	return info, nil
 }
 
 func (reconciler *Reconciler) recordFailure(ctx context.Context, deployment store.Deployment, expectedStatus string, cause error) (store.Deployment, error) {

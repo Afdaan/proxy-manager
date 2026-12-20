@@ -62,6 +62,18 @@ if [[ -f ./deploy/systemd/proxy-manager-agent.service ]]; then
     sudo systemctl daemon-reload
 fi
 sudo install -m 0755 ./bin/proxy-manager-agent /usr/local/bin/proxy-manager-agent
+sudo install -d -m 0755 /var/lib/proxy-manager/acme
+if command -v certbot >/dev/null && [[ -f ./deploy/certbot/reload-nginx.sh ]]; then
+    # ProtectSystem=strict needs these writable paths to exist at agent startup.
+    sudo mkdir -p /var/lib/letsencrypt /var/log/letsencrypt
+    sudo install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
+    sudo install -m 0755 ./deploy/certbot/reload-nginx.sh /etc/letsencrypt/renewal-hooks/deploy/proxy-manager-reload-nginx
+    if systemctl cat certbot.timer >/dev/null 2>&1; then
+        sudo systemctl enable --now certbot.timer
+    else
+        printf '%s\n' 'certbot.timer not found. Verify that Certbot renewal is scheduled separately.' >&2
+    fi
+fi
 sudo systemctl restart proxy-manager-agent
 
 for attempt in {1..20}; do

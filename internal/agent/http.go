@@ -23,7 +23,27 @@ func (handler HTTPHandler) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/deployments/apply", handler.authorize(handler.apply))
 	mux.HandleFunc("POST /v1/deployments/rollback", handler.authorize(handler.rollback))
 	mux.HandleFunc("POST /v1/certificates/issue", handler.authorize(handler.issueCertificate))
+	mux.HandleFunc("POST /v1/certificates/status", handler.authorize(handler.certificateStatus))
 	return mux
+}
+
+func (handler HTTPHandler) certificateStatus(response http.ResponseWriter, request *http.Request) {
+	defer request.Body.Close()
+	decoder := json.NewDecoder(http.MaxBytesReader(response, request.Body, 8<<10))
+	decoder.DisallowUnknownFields()
+	var statusRequest struct {
+		Domain string `json:"domain"`
+	}
+	if err := decoder.Decode(&statusRequest); err != nil {
+		writeError(response, http.StatusBadRequest, err)
+		return
+	}
+	status, err := handler.Certificates.Status(statusRequest.Domain)
+	if err != nil {
+		writeError(response, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(response, http.StatusOK, status)
 }
 
 func (handler HTTPHandler) issueCertificate(response http.ResponseWriter, request *http.Request) {

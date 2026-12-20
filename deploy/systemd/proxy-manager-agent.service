@@ -15,7 +15,8 @@ RuntimeDirectory=proxy-manager
 RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes
 StateDirectory=proxy-manager
-StateDirectoryMode=0750
+# NGINX workers must traverse this directory to read public ACME challenges.
+StateDirectoryMode=0751
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true

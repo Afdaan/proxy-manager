@@ -12,11 +12,12 @@ import (
 )
 
 type PrepareCertificateParams struct {
-	ProxyHostID string
-	Email       string
-	Version     int64
-	RequestID   string
-	SourceIP    string
+	ProxyHostID  string
+	Email        string
+	RedirectHTTP *bool
+	Version      int64
+	RequestID    string
+	SourceIP     string
 }
 
 type CertificatePreparation struct {
@@ -54,13 +55,40 @@ func (store *Store) PrepareAutomaticCertificate(ctx context.Context, userID stri
 	if detail.Version != params.Version {
 		return CertificatePreparation{}, ErrStaleVersion
 	}
+	if !detail.Enabled {
+		return CertificatePreparation{}, validationError(errors.New("enable the proxy host before requesting a certificate"))
+	}
+	if detail.TLS.Mode == "custom" {
+		return CertificatePreparation{}, validationError(errors.New("custom TLS certificate must be preserved"))
+	}
+	domains := append([]string{detail.PrimaryDomain}, detail.DomainAliases...)
+	if len(domains) == 0 || len(domains) > 20 {
+		return CertificatePreparation{}, validationError(errors.New("certificate request requires 1 to 20 domains"))
+	}
+	for _, domain := range domains {
+		if _, err := model.NormalizeDomain(domain); err != nil {
+			return CertificatePreparation{}, validationError(err)
+		}
+	}
 
+	wasReady := detail.TLS.Mode == "automatic" && detail.TLS.Ready
+	redirectHTTP := true
+	if detail.TLS.Mode == "automatic" {
+		redirectHTTP = detail.TLS.RedirectHTTP
+	}
+	if !wasReady && params.RedirectHTTP != nil {
+		redirectHTTP = *params.RedirectHTTP
+	}
+	status := "pending"
+	if wasReady {
+		status = "active"
+	}
 	policy := model.TLSPolicy{
 		Mode:         "automatic",
 		Email:        strings.TrimSpace(params.Email),
-		Ready:        false,
-		Status:       "pending",
-		RedirectHTTP: true,
+		Ready:        wasReady,
+		Status:       status,
+		RedirectHTTP: redirectHTTP,
 	}
 	if err := policy.Validate(); err != nil {
 		return CertificatePreparation{}, validationError(err)
@@ -107,7 +135,7 @@ func (store *Store) PrepareAutomaticCertificate(ctx context.Context, userID stri
 	}
 	return CertificatePreparation{
 		ProxyHostID: params.ProxyHostID,
-		Domains:     append([]string{detail.PrimaryDomain}, detail.DomainAliases...),
+		Domains:     domains,
 		Email:       policy.Email,
 		Version:     params.Version + 1,
 		Deployment:  deployment,
@@ -128,7 +156,10 @@ func (store *Store) FailAutomaticCertificate(ctx context.Context, userID, proxyH
 	if detail.Version != expectedVersion {
 		return ErrStaleVersion
 	}
-	detail.TLS.Ready = false
+	if detail.TLS.Mode != "automatic" {
+		return validationError(errors.New("proxy host is not configured for automatic TLS"))
+	}
+	// Preserve Ready when a renewal/re-issue fails so active HTTPS stays up.
 	detail.TLS.Status = "failed"
 	detail.TLS.Error = boundedError(cause)
 	encodedPolicy, _ := json.Marshal(detail.TLS)
@@ -151,7 +182,7 @@ func (store *Store) FailAutomaticCertificate(ctx context.Context, userID, proxyH
 	return nil
 }
 
-func (store *Store) ActivateAutomaticCertificate(ctx context.Context, userID, proxyHostID string, expectedVersion int64, requestID, sourceIP string) (CreateProxyHostResult, error) {
+func (store *Store) ActivateAutomaticCertificate(ctx context.Context, userID, proxyHostID string, expectedVersion int64, redirectHTTP *bool, requestID, sourceIP string) (CreateProxyHostResult, error) {
 	transaction, err := store.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return CreateProxyHostResult{}, fmt.Errorf("begin certificate activation: %w", err)
@@ -169,6 +200,9 @@ func (store *Store) ActivateAutomaticCertificate(ctx context.Context, userID, pr
 	}
 	if detail.TLS.Mode != "automatic" {
 		return CreateProxyHostResult{}, errors.New("proxy host is not configured for automatic TLS")
+	}
+	if redirectHTTP != nil {
+		detail.TLS.RedirectHTTP = *redirectHTTP
 	}
 	detail.TLS.Ready = true
 	detail.TLS.Status = "active"

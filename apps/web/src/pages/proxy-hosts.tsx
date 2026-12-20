@@ -108,13 +108,19 @@ export function ProxyHostsPage() {
     },
   })
   const certificateMutation = useMutation({
-    mutationFn: ({ id, email, version }: { id: string; email: string; version: number }) =>
-      requestAutomaticCertificate(id, email, version),
+    mutationFn: ({ id, email, version, redirectHttp }: { id: string; email: string; version: number; redirectHttp: boolean }) =>
+      requestAutomaticCertificate(id, email, version, redirectHttp),
     onSuccess: async (result) => {
       setLastAction({ kind: 'save', result })
       await Promise.all([
         invalidateGatewayQueries(queryClient),
         queryClient.invalidateQueries({ queryKey: ['proxy-host', result.proxyHost.id] }),
+      ])
+    },
+    onError: async (_error, variables) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['proxy-hosts'] }),
+        queryClient.invalidateQueries({ queryKey: ['proxy-host', variables.id] }),
       ])
     },
   })
@@ -203,9 +209,15 @@ export function ProxyHostsPage() {
             disabled={updateMutation.isPending || deleteMutation.isPending || certificateMutation.isPending}
             error={updateMutation.error ?? deleteMutation.error ?? certificateMutation.error}
             host={detailQuery.data}
+            checkedAt={detailQuery.dataUpdatedAt}
             key={`${detailQuery.data.id}-${detailQuery.data.version}`}
             onCancel={closeForms}
-            onCertificate={(email) => certificateMutation.mutate({ id: detailQuery.data.id, email, version: detailQuery.data.version })}
+            onCertificate={(email, redirectHttp) => certificateMutation.mutate({
+              id: detailQuery.data.id,
+              email,
+              version: detailQuery.data.version,
+              redirectHttp,
+            })}
             onDelete={() => {
               if (window.confirm(`Delete ${detailQuery.data.primaryDomain}? The route is removed from NGINX once the new configuration validates.`)) {
                 deleteMutation.mutate({
@@ -313,6 +325,7 @@ function HostForm({
   disabled,
   error,
   host,
+  checkedAt = 0,
   onCancel,
   onCertificate,
   onDelete,
@@ -322,8 +335,9 @@ function HostForm({
   disabled: boolean
   error: Error | null
   host?: ProxyHostDetail
+  checkedAt?: number
   onCancel: () => void
-  onCertificate?: (email: string) => void
+  onCertificate?: (email: string, redirectHttp: boolean) => void
   onDelete?: () => void
   onSubmit: (input: HostFormInput) => void
 }) {
@@ -338,8 +352,15 @@ function HostForm({
   const [backends, setBackends] = useState<UpstreamInput[]>(host?.upstreams.length ? host.upstreams : [defaultBackend()])
   const [rateLimitEnabled, setRateLimitEnabled] = useState(host?.rateLimit.enabled ?? false)
   const [wafMode, setWafMode] = useState<'off' | 'detect' | 'block'>(host?.waf.mode ?? 'off')
+  const [hostEdited, setHostEdited] = useState(false)
   const [certEmail, setCertEmail] = useState(host?.tls.email ?? '')
+  const [redirectHTTP, setRedirectHTTP] = useState(host?.tls.mode === 'automatic' ? host.tls.redirectHttp : true)
 
+  const certificate = host?.certificateInfo
+  const certificateProblem = host?.tls.mode === 'automatic' && host.tls.ready && (
+    !certificate ? 'unverified' : !certificate.exists ? 'missing' :
+      certificate.expiresAt && Date.parse(certificate.expiresAt) <= checkedAt ? 'expired' : null
+  )
   const primaryBackendURL = buildUpstreamURL(scheme, destHost, destPort)
   const autoTLSLocked = Boolean(host && host.tls.mode === 'automatic' && host.tls.ready)
   const advancedSummary = useMemo(() => {
@@ -400,7 +421,7 @@ function HostForm({
 
   return (
     <Card className="overflow-hidden">
-      <form onSubmit={submit}>
+      <form onSubmit={submit} onChange={(event) => { if (!(event.target as HTMLElement).closest('[data-certificate]')) setHostEdited(true) }}>
         <div className="space-y-4 p-5">
           <div className="grid gap-4 md:grid-cols-2">
             <Field label="Primary domain">
@@ -528,36 +549,70 @@ function HostForm({
             </div>
 
             {host && (
-              <section className="rounded-lg border bg-surface p-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <p className="flex items-center gap-2 text-sm font-bold"><Lock className="size-4" /> Automatic TLS certificate</p>
-                    <p className="mt-1 text-xs text-muted">
-                      {host.tls.ready
-                        ? 'Certificate active. NGINX listens on 443 with HTTP to HTTPS redirect.'
-                        : host.tls.error
-                          ? `Last issue attempt failed: ${host.tls.error}`
-                          : 'Issue a Let’s Encrypt certificate after DNS points to this server.'}
-                    </p>
+              <section data-certificate className="rounded-lg border bg-surface p-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="flex items-center gap-2 text-sm font-bold"><Lock className="size-4" /> TLS certificate</p>
+                      <Badge tone={certificateProblem || host.tls.status === 'failed' ? 'danger' : host.tls.ready ? 'success' : 'warning'}>
+                        {certificateProblem || (host.tls.mode === 'custom' ? 'custom' : host.tls.ready ? 'configured' : host.tls.status || 'off')}
+                      </Badge>
+                    </div>
+                    {host.tls.mode === 'custom' ? (
+                      <p className="text-xs text-muted">Custom certificate configured on the gateway. Automatic Let’s Encrypt issuance is disabled to preserve it.</p>
+                    ) : (
+                      <>
+                        <p className="text-xs text-muted">
+                          {host.tls.error
+                            ? `Last certificate request failed: ${host.tls.error}`
+                            : certificateProblem
+                              ? 'Check the certificate on the gateway before relying on HTTPS.'
+                              : host.tls.ready
+                                ? `HTTPS configured on port 443${host.tls.redirectHttp ? ' with HTTP to HTTPS redirect' : ' (HTTP redirect off)'}.`
+                                : 'Issue a Let’s Encrypt certificate after DNS points to this server.'}
+                        </p>
+                        {host.certificateInfo?.exists && host.certificateInfo.expiresAt && (
+                          <p className="font-mono text-[11px] text-muted">
+                            {formatCertificateExpiry(host.certificateInfo.expiresAt, checkedAt)}
+                          </p>
+                        )}
+                      </>
+                    )}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      className="field min-w-56"
-                      disabled={disabled}
-                      onChange={(event) => setCertEmail(event.target.value)}
-                      placeholder="admin@example.com"
-                      type="email"
-                      value={certEmail}
-                    />
-                    <Button
-                      disabled={disabled || !certEmail}
-                      onClick={() => onCertificate?.(certEmail)}
-                      type="button"
-                      variant="secondary"
-                    >
-                      {host.tls.ready ? 'Renew / re-issue' : 'Request certificate'}
-                    </Button>
-                  </div>
+                  {host.tls.mode !== 'custom' && (
+                    <div className="flex flex-col items-start gap-2 sm:items-end">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          className="field min-w-56"
+                          disabled={disabled}
+                          onChange={(event) => setCertEmail(event.target.value)}
+                          aria-label="Certificate contact email"
+                          placeholder="admin@example.com"
+                          type="email"
+                          value={certEmail}
+                        />
+                        <Button
+                          disabled={disabled || hostEdited || !certEmail.trim() || !host.enabled}
+                          onClick={() => onCertificate?.(certEmail, redirectHTTP)}
+                          type="button"
+                          variant="secondary"
+                        >
+                          {host.tls.ready ? 'Check renewal' : 'Request certificate'}
+                        </Button>
+                      </div>
+                      <label className="flex items-center gap-2 text-xs font-semibold text-muted">
+                        <input
+                          checked={redirectHTTP}
+                          disabled={disabled}
+                          onChange={(event) => setRedirectHTTP(event.target.checked)}
+                          type="checkbox"
+                        />
+                        Redirect HTTP to HTTPS on certificate request
+                      </label>
+                      {hostEdited && <p className="text-xs text-muted">Save host changes before requesting a certificate.</p>}
+                      {!host.enabled && <p className="text-[11px] text-muted">Enable this route before requesting a certificate.</p>}
+                    </div>
+                  )}
                 </div>
               </section>
             )}
@@ -583,7 +638,7 @@ function HostForm({
                       <input checked={backend.backup} disabled={backends.length === 1 && !backend.backup} onChange={(event) => updateBackend(index, { backup: event.target.checked })} type="checkbox" /> Backup only
                     </label>
                     {index > 0 && (
-                      <Button aria-label={`Remove backend ${index + 1}`} onClick={() => setBackends((current) => current.filter((_, backendIndex) => backendIndex !== index))} type="button" variant="ghost">
+                      <Button aria-label={`Remove backend ${index + 1}`} onClick={() => { setHostEdited(true); setBackends((current) => current.filter((_, backendIndex) => backendIndex !== index)) }} type="button" variant="ghost">
                         <Trash2 className="size-4" />
                       </Button>
                     )}
@@ -591,7 +646,7 @@ function HostForm({
                 ))}
               </div>
               <div className="mt-3 flex flex-wrap items-end gap-3">
-                <Button onClick={() => setBackends((current) => [...current, defaultBackend()])} type="button"><Plus className="size-4" /> Add backend</Button>
+                <Button onClick={() => { setHostEdited(true); setBackends((current) => [...current, defaultBackend()]) }} type="button"><Plus className="size-4" /> Add backend</Button>
                 <Field label="Load balancing">
                   <select className="field min-w-44" defaultValue={host?.loadBalancing ?? 'round_robin'} name="loadBalancing">
                     <option value="round_robin">Round robin</option>
@@ -793,6 +848,16 @@ function ConfigurationBadge({ host }: { host: ProxyHost }) {
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="text-sm font-semibold">{label}<span className="mt-2 block">{children}</span></label>
+}
+
+function formatCertificateExpiry(expiresAt: string, checkedAt: number) {
+  const date = new Date(expiresAt)
+  if (Number.isNaN(date.getTime())) {
+    return `Expires ${expiresAt}`
+  }
+  const days = Math.ceil((date.getTime() - checkedAt) / (1000 * 60 * 60 * 24))
+  const formatted = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' }).format(date)
+  return date.getTime() <= checkedAt ? `Expired on ${formatted} UTC` : `Expires ${formatted} UTC (${days}d remaining)`
 }
 
 async function invalidateGatewayQueries(queryClient: QueryClient) {

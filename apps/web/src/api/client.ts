@@ -123,6 +123,14 @@ export interface CreateProxyHostInput {
   maxBodySizeMb: number
 }
 
+export interface CertificateInfo {
+  exists: boolean
+  expiresAt?: string
+  notBefore?: string
+  domains?: string[]
+  issuer?: string
+}
+
 export interface ProxyHostDetail {
   id: string
   applicationId: string
@@ -134,6 +142,7 @@ export interface ProxyHostDetail {
   upstreams: UpstreamInput[]
   loadBalancing: ProxyHost['loadBalancing']
   tls: { mode: string; email?: string; ready: boolean; status?: string; error?: string; redirectHttp: boolean }
+  certificateInfo?: CertificateInfo
   rateLimit: CreateProxyHostInput['rateLimit']
   waf: CreateProxyHostInput['waf']
   geo: { mode: 'off' | 'allow' | 'block'; countries?: string[] }
@@ -214,8 +223,8 @@ export function createProxyHost(input: CreateProxyHostInput): Promise<CreateProx
 }
 
 export async function getProxyHost(proxyHostId: string): Promise<ProxyHostDetail> {
-  const result = await request<{ proxyHost: ProxyHostDetail }>(`/api/v1/proxy-hosts/${encodeURIComponent(proxyHostId)}`)
-  return result.proxyHost
+  const result = await request<{ proxyHost: ProxyHostDetail; certificateInfo?: CertificateInfo }>(`/api/v1/proxy-hosts/${encodeURIComponent(proxyHostId)}`)
+  return { ...result.proxyHost, certificateInfo: result.certificateInfo }
 }
 
 export function updateProxyHost(proxyHostId: string, input: UpdateProxyHostInput): Promise<CreateProxyHostResult> {
@@ -302,9 +311,14 @@ function readCookie(name: string): string | undefined {
   const cookie = document.cookie.split('; ').find((value) => value.startsWith(prefix))
   return cookie ? decodeURIComponent(cookie.slice(prefix.length)) : undefined
 }
-export function requestAutomaticCertificate(proxyHostId: string, email: string, version: number): Promise<CreateProxyHostResult> {
+export function requestAutomaticCertificate(
+  proxyHostId: string,
+  email: string,
+  version: number,
+  redirectHttp?: boolean,
+): Promise<CreateProxyHostResult> {
   return request<CreateProxyHostResult>(`/api/v1/proxy-hosts/${encodeURIComponent(proxyHostId)}/certificate`, {
     method: 'POST',
-    body: JSON.stringify({ email, version }),
+    body: JSON.stringify({ email, version, redirectHttp }),
   })
 }

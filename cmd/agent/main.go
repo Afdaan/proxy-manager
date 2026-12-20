@@ -21,8 +21,9 @@ func main() {
 	recoverOnly := flag.Bool("recover-only", false, "recover any interrupted nginx apply and exit")
 	flag.Parse()
 
+	webroot := valueOrDefault("PROXY_MANAGER_ACME_WEBROOT", "/var/lib/proxy-manager/acme")
 	applier := &agent.Applier{
-		Renderer:         nginx.Renderer{},
+		Renderer:         nginx.Renderer{ACMEWebroot: webroot},
 		Runner:           agent.ExecRunner{},
 		StateDir:         valueOrDefault("PROXY_MANAGER_STATE_DIR", "/var/lib/proxy-manager"),
 		ActiveConfigPath: valueOrDefault("PROXY_MANAGER_ACTIVE_CONFIG", "/etc/nginx/proxy-manager/active.conf"),
@@ -63,7 +64,7 @@ func main() {
 	certificateManager := agent.CertificateManager{
 		Runner:        agent.ExecRunner{},
 		CertbotBinary: valueOrDefault("PROXY_MANAGER_CERTBOT_BIN", "/usr/bin/certbot"),
-		ACMEWebroot:   valueOrDefault("PROXY_MANAGER_ACME_WEBROOT", "/var/lib/proxy-manager/acme"),
+		ACMEWebroot:   webroot,
 	}
 	server := &http.Server{
 		Handler: agent.HTTPHandler{
@@ -73,7 +74,7 @@ func main() {
 		}.Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      45 * time.Second,
+		WriteTimeout:      3 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 	}
 

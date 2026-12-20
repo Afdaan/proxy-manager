@@ -45,8 +45,9 @@ type deleteProxyHostRequest struct {
 }
 
 type issueCertificateRequest struct {
-	Email   string `json:"email"`
-	Version int64  `json:"version"`
+	Email        string `json:"email"`
+	RedirectHTTP *bool  `json:"redirectHttp"`
+	Version      int64  `json:"version"`
 }
 
 func (server Server) applications(response http.ResponseWriter, request *http.Request) {
@@ -75,7 +76,16 @@ func (server Server) proxyHost(response http.ResponseWriter, request *http.Reque
 	if server.writeProxyHostError(response, request, err) {
 		return
 	}
-	writeJSON(response, http.StatusOK, map[string]any{"proxyHost": host})
+	payload := map[string]any{"proxyHost": host}
+	if host.TLS.Mode == "automatic" && server.Reconciler != nil {
+		statusCtx, cancel := context.WithTimeout(request.Context(), 3*time.Second)
+		info, statusErr := server.Reconciler.CertificateStatus(statusCtx, host.PrimaryDomain)
+		cancel()
+		if statusErr == nil {
+			payload["certificateInfo"] = info
+		}
+	}
+	writeJSON(response, http.StatusOK, payload)
 }
 
 func (server Server) createProxyHost(response http.ResponseWriter, request *http.Request) {
@@ -189,36 +199,48 @@ func (server Server) issueAutomaticCertificate(response http.ResponseWriter, req
 	}
 	hostID := strings.TrimSpace(request.PathValue("proxyHostID"))
 	prep, err := server.Store.PrepareAutomaticCertificate(request.Context(), auth.Session.User.ID, store.PrepareCertificateParams{
-		ProxyHostID: hostID,
-		Email:       input.Email,
-		Version:     input.Version,
-		RequestID:   requestIDFromContext(request.Context()),
-		SourceIP:    clientIP(request),
+		ProxyHostID:  hostID,
+		Email:        input.Email,
+		RedirectHTTP: input.RedirectHTTP,
+		Version:      input.Version,
+		RequestID:    requestIDFromContext(request.Context()),
+		SourceIP:     clientIP(request),
 	})
 	if server.writeProxyHostError(response, request, err) {
 		return
 	}
 
-	operationCtx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), 2*time.Minute)
+	operationCtx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), 3*time.Minute)
 	defer cancel()
 	deployment, reconcileErr := server.Reconciler.Reconcile(operationCtx, prep.Deployment.ID)
+	var failureCode, safeMessage string
+	status := http.StatusUnprocessableEntity
 	if reconcileErr != nil || deployment.Status != "succeeded" {
 		server.Reconciler.Wake()
-		writeError(response, http.StatusBadGateway, "challenge_not_ready", "gateway could not prepare ACME challenge route")
-		return
+		status = http.StatusBadGateway
+		failureCode = "challenge_not_ready"
+		safeMessage = "Gateway could not prepare the ACME challenge route. Retry after deployment succeeds."
+	} else if err := server.Reconciler.IssueCertificate(operationCtx, prep.Domains, prep.Email); err != nil {
+		failureCode = "certificate_failed"
+		safeMessage = safeCertificateError(err)
 	}
-
-	if err := server.Reconciler.IssueCertificate(operationCtx, prep.Domains, prep.Email); err != nil {
-		_ = server.Store.FailAutomaticCertificate(
-			operationCtx,
+	if failureCode != "" {
+		slog.Error("automatic certificate request failed", "request_id", requestIDFromContext(request.Context()),
+			"proxy_host_id", hostID, "code", failureCode, "message", safeMessage)
+		failureCtx, stop := context.WithTimeout(context.WithoutCancel(request.Context()), 5*time.Second)
+		defer stop()
+		if recordErr := server.Store.FailAutomaticCertificate(
+			failureCtx,
 			auth.Session.User.ID,
 			hostID,
 			prep.Version,
-			err.Error(),
+			safeMessage,
 			requestIDFromContext(request.Context()),
 			clientIP(request),
-		)
-		writeError(response, http.StatusUnprocessableEntity, "certificate_failed", err.Error())
+		); recordErr != nil {
+			slog.Error("record certificate failure", "proxy_host_id", hostID, "error", recordErr)
+		}
+		writeError(response, status, failureCode, safeMessage)
 		return
 	}
 
@@ -227,6 +249,7 @@ func (server Server) issueAutomaticCertificate(response http.ResponseWriter, req
 		auth.Session.User.ID,
 		hostID,
 		prep.Version,
+		input.RedirectHTTP,
 		requestIDFromContext(request.Context()),
 		clientIP(request),
 	)
@@ -299,4 +322,22 @@ func (server Server) writeProxyHostError(response http.ResponseWriter, request *
 		server.internalError(response, request, err)
 	}
 	return true
+}
+
+func safeCertificateError(err error) string {
+	message := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(message, "rate limit") || strings.Contains(message, "too many"):
+		return "Let's Encrypt rate limit reached; try again later."
+	case strings.Contains(message, "unauthorized") || strings.Contains(message, "challenge") || strings.Contains(message, "dns"):
+		return "ACME domain verification failed; check DNS records and port 80 access."
+	case strings.Contains(message, "agent unavailable") || strings.Contains(message, "agent token"):
+		return "Gateway agent is unavailable."
+	case strings.Contains(message, "deadline exceeded") || strings.Contains(message, "timed out"):
+		return "Certificate issuance timed out; check gateway logs before retrying."
+	case strings.Contains(message, "verify issued certificate"):
+		return "Certificate files were missing or invalid after issuance."
+	default:
+		return "Certificate issuance failed; check gateway agent logs for details."
+	}
 }

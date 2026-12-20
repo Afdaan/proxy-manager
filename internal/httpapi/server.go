@@ -95,13 +95,17 @@ func (server Server) agentClient() *http.Client {
 }
 
 func newAgentClient(socket string) *http.Client {
+	return newAgentClientWithTimeout(socket, 40*time.Second)
+}
+
+func newAgentClientWithTimeout(socket string, timeout time.Duration) *http.Client {
 	dialer := &net.Dialer{Timeout: 2 * time.Second}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dialer.DialContext(ctx, "unix", socket)
 		},
 	}
-	return &http.Client{Transport: transport, Timeout: 40 * time.Second}
+	return &http.Client{Transport: transport, Timeout: timeout}
 }
 
 func (server Server) webHandler() http.Handler {

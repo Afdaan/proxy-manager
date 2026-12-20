@@ -91,13 +91,28 @@ browser cannot silently overwrite a newer change.
 
 ## Automatic certificates
 
-Automatic Let’s Encrypt certificates work in two safe phases:
+Point the primary domain and every alias to this gateway. Forward public TCP
+ports 80 and 443. In **Proxy hosts**, save the host, then open **Edit** and
+**Advanced settings** to request a certificate. Redirect changes take effect
+with a successful certificate request. Certbot keeps a valid certificate until
+renewal is due.
+
+For existing installations, set `proxy_read_timeout 300s;` in the dashboard
+proxy location. Rebuild installs the renewal hook if Certbot is available
+and enables the host-wide `certbot.timer` when present. If the distribution
+uses another scheduler, verify that it runs `certbot renew`. The hook checks
+the default active configuration and skips unrelated certificates.
 
 1. The control plane saves the host and opens `/.well-known/acme-challenge/`
-   backed by `/var/lib/proxy-manager/acme`.
-2. The agent executes Certbot in non-interactive webroot mode.
-3. Once issued, the server records the certificate and regenerates a revision
-   with HTTPS on port 443 and an automatic HTTP-to-HTTPS redirect.
+   backed by `/var/lib/proxy-manager/acme` (`0755` so NGINX can read challenges).
+2. The agent runs Certbot in non-interactive webroot mode with `--cert-name` set
+   to the primary domain (keeping aliases on the same lineage) and verifies the
+   key pair, validity dates, and domain coverage before enabling HTTPS.
+3. Renewals use the deploy hook at `/etc/letsencrypt/renewal-hooks/deploy/proxy-manager-reload-nginx`
+   (from `deploy/certbot/reload-nginx.sh`, which runs `nginx -t` before reload).
+4. Once issued, the server records the certificate and regenerates a revision
+   with HTTPS on port 443. Host detail reads actual certificate expiry from the
+   agent.
 
 ## Access management
 

@@ -105,7 +105,7 @@ export function AccessPage() {
                   <span className="min-w-0">
                     <span className="flex items-center gap-2">
                       <span className="truncate font-semibold">{user.displayName}</span>
-                      {user.platformAdmin && <Shield className="size-3.5 text-lime-700 dark:text-lime-300" aria-label="Platform administrator" />}
+                      {user.platformAdmin && <Shield className="size-3.5 text-emerald-700 dark:text-emerald-300" aria-label="Platform administrator" />}
                     </span>
                     <span className="mt-1 block truncate font-mono text-[11px] text-muted">{user.email}</span>
                   </span>
@@ -213,12 +213,12 @@ function UserEditor({ applicationID, onSaved, overview, sessionUserID, user }: {
             </select>
           </Field>
           <label className="flex items-start gap-3 rounded-lg border bg-background p-3">
-            <input checked={platformAdmin} className="mt-1 size-4 accent-lime-500" disabled={isCurrentUser} onChange={(event) => setPlatformAdmin(event.target.checked)} type="checkbox" />
+            <input checked={platformAdmin} className="mt-1 size-4 accent-accent" disabled={isCurrentUser} onChange={(event) => setPlatformAdmin(event.target.checked)} type="checkbox" />
             <span><span className="block text-sm font-semibold">Platform administrator</span><span className="mt-1 block text-xs leading-5 text-muted">Manage every application, user, and platform setting.</span></span>
           </label>
           {user && (
             <label className="flex items-start gap-3 rounded-lg border bg-background p-3">
-              <input checked={enabled} className="mt-1 size-4 accent-lime-500" disabled={isCurrentUser} onChange={(event) => setEnabled(event.target.checked)} type="checkbox" />
+              <input checked={enabled} className="mt-1 size-4 accent-accent" disabled={isCurrentUser} onChange={(event) => setEnabled(event.target.checked)} type="checkbox" />
               <span><span className="block text-sm font-semibold">Account enabled</span><span className="mt-1 block text-xs leading-5 text-muted">Disabling immediately revokes every active session.</span></span>
             </label>
           )}

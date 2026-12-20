@@ -169,7 +169,7 @@ function RuntimeRow({ icon: Icon, name, note, status }: { icon: typeof Activity;
         <p className="text-sm font-bold">{name}</p>
         <p className="mt-0.5 truncate text-xs text-muted">{note}</p>
       </div>
-      <span className={`size-2 rounded-full ${online ? 'bg-lime-500' : 'bg-amber-400'}`} aria-label={status} />
+      <span className={`size-2 rounded-full ${online ? 'bg-emerald-500' : 'bg-amber-400'}`} aria-label={status} />
     </div>
   )
 }

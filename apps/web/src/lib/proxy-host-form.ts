@@ -1,3 +1,13 @@
+import type { CreateProxyHostInput, ProxyHost } from '../api/client'
+
+export function mergeSavedHost(hosts: ProxyHost[], host: ProxyHost, access?: CreateProxyHostInput['access']) {
+  // Mutation responses omit the list's computed IP restriction flag.
+  const accessRestricted = access
+    ? Boolean(access.allowedCidrs.length || access.deniedCidrs.length)
+    : hosts.find((item) => item.id === host.id)?.accessRestricted ?? host.accessRestricted
+  return [{ ...host, accessRestricted }, ...hosts.filter((item) => item.id !== host.id)]
+}
+
 export interface DestinationFields {
   scheme: 'http' | 'https'
   host: string

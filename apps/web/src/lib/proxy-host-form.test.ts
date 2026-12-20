@@ -1,8 +1,22 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildUpstreamURL, isIPv6Literal, parseUpstreamURL, splitEntries } from './proxy-host-form'
+import { buildUpstreamURL, isIPv6Literal, mergeSavedHost, parseUpstreamURL, splitEntries } from './proxy-host-form'
 
 describe('proxy-host-form helpers', () => {
+  it('shows a saved host once, preserving gateway status and unchanged IP rules until refresh', () => {
+    const host = {
+      id: '1', applicationId: 'a', application: 'Home', name: 'Test', primaryDomain: 'test.example.com',
+      enabled: true, upstreamUrl: 'http://nas:8080', upstreamCount: 1, loadBalancing: 'round_robin',
+      tlsMode: 'off', wafMode: 'off', rateLimitEnabled: false, accessRestricted: false, canWrite: true,
+      configurationStatus: 'applying', version: 1,
+    } as const
+    const created = mergeSavedHost([], host, { allowedCidrs: ['192.168.1.0/24'], deniedCidrs: [] })
+    expect(created).toEqual([{ ...host, accessRestricted: true }])
+    const failed = { ...host, version: 2, configurationStatus: 'failed' } as const
+    expect(mergeSavedHost(created, failed)).toEqual([{ ...failed, accessRestricted: true }])
+    expect(mergeSavedHost(created, failed, { allowedCidrs: [], deniedCidrs: [] })).toEqual([failed])
+  })
+
   it('parses and rebuilds IPv4, hostname, and IPv6 upstream URLs', () => {
     expect(parseUpstreamURL('http://192.168.1.11:8080')).toEqual({
       scheme: 'http',

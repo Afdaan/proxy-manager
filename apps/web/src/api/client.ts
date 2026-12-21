@@ -386,3 +386,19 @@ export function requestAutomaticCertificate(
     body: JSON.stringify({ email, version, redirectHttp }),
   })
 }
+
+interface ProtectedNetworks {
+  version: number
+  networks: string[]
+}
+
+export function getProtectedNetworks() {
+  return request<ProtectedNetworks>('/api/v1/admin/protected-networks')
+}
+
+export function saveProtectedNetworks(input: ProtectedNetworks) {
+  return request<ProtectedNetworks>('/api/v1/admin/protected-networks', {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  })
+}

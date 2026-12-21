@@ -104,7 +104,7 @@ func (store *Store) ListApplications(ctx context.Context, userID string) ([]Appl
 		application.CanPublish = application.CanWrite && admin
 		application.AllowSSL = admin
 		if policy != nil {
-			application.CanPublish = application.CanWrite && len(store.protectedNetworks) > 0 && len(policy.AllowedNetworks) > 0 && len(policy.AllowedDomains) > 0 && len(policy.AllowedPorts) > 0
+			application.CanPublish = application.CanWrite && len(policy.AllowedNetworks) > 0 && len(policy.AllowedDomains) > 0 && len(policy.AllowedPorts) > 0
 			application.AllowSSL = application.CanPublish && policy.AllowSSL
 		}
 		applications = append(applications, application)

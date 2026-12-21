@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"net/netip"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,8 +22,7 @@ var (
 )
 
 type Store struct {
-	Pool              *pgxpool.Pool
-	protectedNetworks []netip.Prefix
+	Pool *pgxpool.Pool
 }
 
 func Open(ctx context.Context, databaseURL string) (*Store, error) {

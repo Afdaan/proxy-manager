@@ -12,13 +12,13 @@ import { Card } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
 import { Select, SelectItem } from '../components/ui/select'
-import { WorkspacePolicyEditor } from './workspace-policy-editor'
+import { ProtectedNetworksEditor, WorkspacePolicyEditor } from './workspace-policy-editor'
 
 export function WorkspacePanel({ admin }: { admin: boolean }) {
   const client = useQueryClient()
   const apps = useQuery({ queryKey: ['applications'], queryFn: getApplications })
   const [selected, setSelected] = useState('')
-  const [mode, setMode] = useState<'create' | 'rename' | 'policy' | null>(null)
+  const [mode, setMode] = useState<'create' | 'rename' | 'policy' | 'networks' | null>(null)
   const workspaces = apps.data?.filter((app) => admin || app.canManageMembers) ?? []
   const current = workspaces.find((app) => app.id === selected) ?? workspaces[0]
   const save = useMutation({
@@ -53,6 +53,7 @@ export function WorkspacePanel({ admin }: { admin: boolean }) {
         ) : <p className="text-sm text-muted">No workspaces to manage.</p>}
         {admin && !mode && (
           <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setMode('networks')}>Protected IPs</Button>
             {current && <Button onClick={() => setMode('policy')}>Restrictions</Button>}
             {current && <Button onClick={() => { save.reset(); setMode('rename') }}>Rename</Button>}
             <Button variant="primary" onClick={() => { save.reset(); setMode('create') }}>
@@ -61,7 +62,9 @@ export function WorkspacePanel({ admin }: { admin: boolean }) {
           </div>
         )}
       </div>
-      {admin && mode === 'policy' && current ? (
+      {admin && mode === 'networks' ? (
+        <ProtectedNetworksEditor onClose={() => setMode(null)} />
+      ) : admin && mode === 'policy' && current ? (
         <WorkspacePolicyEditor key={current.id} id={current.id} onClose={() => setMode(null)} />
       ) : admin && mode && (mode === 'create' || current) ? (
         <form className="space-y-4 p-5" onSubmit={(event) => {

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { APIError, getWorkspacePolicy, updateWorkspacePolicy, type WorkspacePolicy } from '../api/client'
+import { APIError, getProtectedNetworks, saveProtectedNetworks, getWorkspacePolicy, updateWorkspacePolicy, type WorkspacePolicy } from '../api/client'
 import { Alert } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
 import { Checkbox } from '../components/ui/checkbox'
@@ -67,9 +67,7 @@ export function WorkspacePolicyEditor({ id, onClose }: { id: string; onClose: ()
           <ul className="mt-2 max-h-40 list-disc overflow-auto pl-5">{query.data.hostnameBackends.map((item) => <li key={item}>{item}</li>)}</ul>
         </Alert>
       )}
-      {protectedNetworks?.length
-        ? <p className="text-xs text-muted wrap-anywhere">The server always blocks {protectedNetworks.join(', ')}.</p>
-        : <Alert>Configure protected networks on the server before restricted workspaces can publish.</Alert>}
+      {protectedNetworks?.length > 0 && <p className="text-xs text-muted wrap-anywhere">The server always blocks {protectedNetworks.join(', ')}.</p>}
       <fieldset disabled={busy} className="grid min-w-0 gap-4 md:grid-cols-3">
         <Label className="grid min-w-0 gap-2">Backend IPs or CIDRs
           <Textarea name="networks" spellCheck={false} defaultValue={policy?.allowedNetworks?.join('\n')} placeholder="192.168.255.10" />
@@ -100,6 +98,45 @@ export function WorkspacePolicyEditor({ id, onClose }: { id: string; onClose: ()
         {canSave && <Button type="button" disabled={busy} variant="primary" onClick={() => save.mutate(preview.variables)}>
           {save.isPending ? 'Saving…' : 'Save restrictions'}
         </Button>}
+      </div>
+    </form>
+  )
+}
+
+export function ProtectedNetworksEditor({ onClose }: { onClose: () => void }) {
+  const query = useQuery({
+    queryKey: ['protected-networks'],
+    queryFn: getProtectedNetworks,
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+  })
+  const save = useMutation({ mutationFn: saveProtectedNetworks, onSuccess: onClose })
+  const current = query.data
+
+  return (
+    <form className="space-y-4 p-5" onSubmit={(event) => {
+      event.preventDefault()
+      if (!current || save.isPending) return
+      const networks = splitEntries(String(new FormData(event.currentTarget).get('networks') ?? ''))
+      save.mutate({ networks, version: current.version })
+    }}>
+      <div>
+        <h3 className="font-semibold">Protected IPs across all workspaces</h3>
+        <p className="mt-1 text-sm text-muted">Block direct connections to router or management IPs. These blocks override workspace permissions. Legacy hostnames are not checked.</p>
+      </div>
+      {query.isPending && <p role="status">Loading protected IPs…</p>}
+      {query.isError && <Alert>Could not load protected IPs.</Alert>}
+      {current && (
+        <Label className="grid gap-2">IPs or CIDRs (optional)
+          <Textarea name="networks" spellCheck={false} defaultValue={current.networks.join('\n')} placeholder="192.168.1.1, 10.0.0.0/24" disabled={save.isPending} />
+          <span className="text-xs text-muted">Separate entries with commas or new lines. Leave empty to remove all custom blocks.</span>
+        </Label>
+      )}
+      {save.error && <Alert className="text-danger wrap-anywhere">{save.error instanceof APIError ? save.error.message : 'Could not save protected IPs.'}</Alert>}
+      <div className="flex justify-end gap-2">
+        <Button type="button" disabled={save.isPending} onClick={onClose}>Cancel</Button>
+        <Button type="submit" variant="primary" disabled={!current || save.isPending}>{save.isPending ? 'Saving…' : 'Save protected IPs'}</Button>
       </div>
     </form>
   )

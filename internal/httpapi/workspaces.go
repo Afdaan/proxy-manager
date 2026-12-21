@@ -104,3 +104,27 @@ func (server Server) workspacePolicy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
+
+func (server Server) gatewayNetworks(w http.ResponseWriter, r *http.Request) {
+	var input *store.ProtectedNetworks
+	if r.Method == http.MethodPut {
+		input = &store.ProtectedNetworks{}
+		if err := decodeJSON(w, r, input, 16384); err != nil || input.Networks == nil || input.Version < 1 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "networks and version are required")
+			return
+		}
+	}
+	result, err := server.Store.GatewayNetworks(r.Context(), workspaceChange(r), input)
+	switch {
+	case errors.Is(err, store.ErrConflict):
+		writeError(w, http.StatusConflict, "network_conflict", "Fix or disable conflicting hosts first. "+strings.TrimPrefix(err.Error(), store.ErrConflict.Error()+": "))
+	case errors.Is(err, store.ErrStaleVersion):
+		writeError(w, http.StatusConflict, "stale_version", "Protected IPs changed. Reopen the editor before saving.")
+	case errors.Is(err, store.ErrValidation):
+		writeError(w, http.StatusBadRequest, "invalid_network", strings.TrimPrefix(err.Error(), store.ErrValidation.Error()+": "))
+	default:
+		if !server.writeWorkspaceError(w, r, err) {
+			writeJSON(w, http.StatusOK, result)
+		}
+	}
+}

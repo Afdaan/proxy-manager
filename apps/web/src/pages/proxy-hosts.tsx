@@ -208,7 +208,7 @@ export function ProxyHostsPage() {
       </section>
 
       {applicationsQuery.data?.some((app) => app.canWrite) && !applicationsQuery.data.some((app) => app.canPublish) && (
-        <Alert>Publishing is blocked. {user?.platformAdmin ? 'Check protected networks and Access → Workspaces → Restrictions.' : 'Ask a platform administrator to configure workspace restrictions.'}</Alert>
+        <Alert>Publishing is blocked. {user?.platformAdmin ? 'Check Access → Workspaces → Restrictions.' : 'Ask a platform administrator to configure workspace restrictions.'}</Alert>
       )}
 
       {lastAction && (

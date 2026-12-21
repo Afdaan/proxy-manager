@@ -84,10 +84,6 @@ func TestWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("operator: %+v", apps)
 	}
 	params := CreateProxyHostParams{ApplicationID: a, PrimaryDomain: "test.example.org", SecurityHeaders: true, Upstreams: []model.Upstream{{URL: "http://192.168.1.5:8000", Weight: 1}}}
-	if s.SetProtectedNetworks("192.168.1.1/24") == nil {
-		t.Fatal("noncanonical management network accepted")
-	}
-	check(s.SetProtectedNetworks("192.168.1.1/32"))
 	if _, err = s.CreateProxyHost(ctx, member, params); !errors.Is(err, ErrValidation) {
 		t.Fatalf("workspace without policy: %v", err)
 	}
@@ -110,11 +106,29 @@ func TestWorkspaceIsolation(t *testing.T) {
 			t.Fatalf("stale policy: %v", err)
 		}
 	}
-	check(s.SetProtectedNetworks(""))
-	if _, err = s.CreateProxyHost(ctx, member, params); !errors.Is(err, ErrValidation) {
-		t.Fatalf("missing protected networks: %v", err)
+	networks, err := s.GatewayNetworks(ctx, school, nil)
+	check(err)
+	if len(networks.Networks) != 0 {
+		t.Fatal("protected IPs should start empty")
 	}
-	check(s.SetProtectedNetworks("192.168.1.1"))
+	apps, err = s.ListApplications(ctx, member)
+	check(err)
+	if !apps[0].CanPublish {
+		t.Fatal("empty optional list blocked publication")
+	}
+	networks.Networks = []string{"192.168.1.1/24"}
+	if _, err = s.GatewayNetworks(ctx, school, &networks); !errors.Is(err, ErrValidation) {
+		t.Fatalf("invalid prefix: %v", err)
+	}
+	networks.Networks = []string{"192.168.1.1"}
+	if _, err = s.GatewayNetworks(ctx, change, &networks); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("nonadmin: %v", err)
+	}
+	saved, err := s.GatewayNetworks(ctx, school, &networks)
+	check(err)
+	if _, err = s.GatewayNetworks(ctx, school, &networks); !errors.Is(err, ErrStaleVersion) {
+		t.Fatalf("stale networks: %v", err)
+	}
 	denied := params
 	denied.DomainAliases = []string{"notexample.org"}
 	if _, err = s.CreateProxyHost(ctx, member, denied); !errors.Is(err, ErrValidation) {
@@ -125,6 +139,9 @@ func TestWorkspaceIsolation(t *testing.T) {
 	if _, err = s.CreateProxyHost(ctx, member, denied); !errors.Is(err, ErrValidation) {
 		t.Fatalf("protected backup: %v", err)
 	}
+	saved.Networks = []string{}
+	saved, err = s.GatewayNetworks(ctx, school, &saved)
+	check(err)
 	result, err := s.CreateProxyHost(ctx, member, params)
 	check(err)
 	h := result.ProxyHost
@@ -251,7 +268,13 @@ func TestWorkspaceIsolation(t *testing.T) {
 	prep, err := s.PrepareAutomaticCertificate(ctx, owner, cert)
 	check(err)
 	// A management address added after queueing must still block activation.
-	check(s.SetProtectedNetworks("192.168.1.5/32"))
+	saved.Networks = []string{"192.168.1.0/24"}
+	if _, err = s.GatewayNetworks(ctx, school, &saved); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), h.PrimaryDomain) {
+		t.Fatalf("global conflict: %v", err)
+	}
+	// Simulate an out-of-band change to exercise the final activation guard.
+	_, err = pool.Exec(ctx, "UPDATE gateway_state SET protected_networks=ARRAY['192.168.1.5/32']")
+	check(err)
 	if _, err = s.ActivateAutomaticCertificate(ctx, owner, h.ID, prep.Version, nil, "test", ""); !errors.Is(err, ErrValidation) {
 		t.Fatalf("protected certificate activation: %v", err)
 	}
@@ -261,6 +284,9 @@ func TestWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("queued deployment bypassed protected address: %s", prepared.Deployment.Status)
 	}
 
+	saved.Networks = []string{}
+	_, err = s.GatewayNetworks(ctx, school, &saved)
+	check(err)
 	// Simulate a workspace predating the policy migration.
 	_, err = pool.Exec(ctx, "UPDATE applications SET policy=NULL WHERE id=$1", a)
 	check(err)

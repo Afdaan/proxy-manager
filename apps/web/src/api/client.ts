@@ -77,7 +77,13 @@ export interface Application {
   allowSSL: boolean
 }
 
+export interface ProxyHostList {
+  proxyHosts: ProxyHost[]
+  pendingRemovals: string[]
+}
+
 export interface ProxyHost {
+  tlsStatus?: string
   geoRestricted?: boolean
   createdBy?: string
   createdById?: string
@@ -169,6 +175,11 @@ export type UpdateProxyHostInput = Omit<CreateProxyHostInput, 'applicationId'> &
 }
 
 export interface Deployment {
+  activeGeneration?: number
+  actor?: string
+  workspace?: string
+  domain?: string
+  trigger?: string
   id: string
   generation: number
   revision: string
@@ -225,9 +236,8 @@ export async function getApplications(): Promise<Application[]> {
   return result.applications
 }
 
-export async function getProxyHosts(workspaceId: string): Promise<ProxyHost[]> {
-  const result = await request<{ proxyHosts: ProxyHost[] }>('/api/v1/proxy-hosts' + workspaceQuery(workspaceId))
-  return result.proxyHosts
+export function getProxyHosts(workspaceId: string) {
+  return request<ProxyHostList>('/api/v1/proxy-hosts' + workspaceQuery(workspaceId))
 }
 
 export function createProxyHost(input: CreateProxyHostInput): Promise<CreateProxyHostResult> {

@@ -38,6 +38,7 @@ type ProxyHost struct {
 	UpstreamURL         string `json:"upstreamUrl"`
 	UpstreamCount       int    `json:"upstreamCount"`
 	LoadBalancing       string `json:"loadBalancing"`
+	TLSStatus           string `json:"tlsStatus,omitempty"`
 	TLSMode             string `json:"tlsMode"`
 	WAFMode             string `json:"wafMode"`
 	AccessRestricted    bool   `json:"accessRestricted"`
@@ -134,6 +135,7 @@ func (store *Store) ListProxyHosts(ctx context.Context, userID, workspaceID stri
 		       COALESCE(upstreams.upstream_count, 0),
 		       proxy_hosts.load_balancing,
 		       COALESCE(proxy_hosts.tls_policy->>'mode', 'off'),
+		       COALESCE(proxy_hosts.tls_policy->>'status', ''),
 		       COALESCE(proxy_hosts.waf_policy->>'mode', 'off'),
 		       COALESCE((proxy_hosts.rate_limit_policy->>'enabled')::boolean, false),
 		       COALESCE(jsonb_array_length(proxy_hosts.access_policy->'allowedCidrs'), 0) > 0
@@ -142,7 +144,8 @@ func (store *Store) ListProxyHosts(ctx context.Context, userID, workspaceID stri
 		           WHEN proxy_hosts.desired_generation = 0 THEN 'pending'
 		           WHEN gateway_state.active_generation IS NOT NULL
 		                AND proxy_hosts.desired_generation <= gateway_state.active_generation THEN 'active'
-		           WHEN latest_deployment.status = 'failed' THEN 'failed'
+		           WHEN latest_deployment.status IN ('failed','rolled_back') THEN 'failed'
+		           WHEN latest_deployment.status = 'queued' THEN 'pending'
 		           WHEN latest_deployment.status = 'retrying' THEN 'retrying'
 		           ELSE 'applying'
 		       END,
@@ -217,7 +220,7 @@ func (store *Store) ListProxyHosts(ctx context.Context, userID, workspaceID stri
 			&host.UpstreamURL,
 			&host.UpstreamCount,
 			&host.LoadBalancing,
-			&host.TLSMode,
+			&host.TLSMode, &host.TLSStatus,
 			&host.WAFMode,
 			&host.RateLimitEnabled,
 			&host.AccessRestricted,
@@ -369,6 +372,7 @@ func (store *Store) CreateProxyHost(ctx context.Context, userID string, params C
 	}
 
 	deployment, config, err := createDeploymentRecord(ctx, transaction, userID, CreateDeploymentParams{
+		workspaceID: params.ApplicationID, hostID: hostID, domain: domain, trigger: "proxy_host.create",
 		RequestID: params.RequestID,
 		SourceIP:  params.SourceIP,
 	})
@@ -472,4 +476,26 @@ func (store *Store) Overview(ctx context.Context, userID, workspaceID string) (O
 		return Overview{}, fmt.Errorf("read overview: %w", err)
 	}
 	return overview, nil
+}
+
+// PendingRemovals compares the last confirmed gateway snapshot with the
+// desired hosts. Deleted rows retain ownership in the transactional audit log.
+func (s *Store) PendingRemovals(ctx context.Context, userID, workspaceID string) ([]string, error) {
+	if workspaceID != "" && !validWorkspaceID(workspaceID) {
+		return nil, validationError(errors.New("invalid workspaceId"))
+	}
+	rows, err := s.Pool.Query(ctx, visibleApplications+`
+		SELECT DISTINCT site->'domains'->>0 AS domain
+		FROM gateway_state g
+		JOIN config_revisions r ON r.generation = g.active_generation
+		CROSS JOIN LATERAL jsonb_array_elements(NULLIF(r.desired_state->'sites', 'null'::jsonb)) site
+		JOIN audit_logs l ON l.resource_id = site->>'id'
+		  AND l.resource_type = 'proxy_host' AND l.action = 'proxy_host.delete'
+		JOIN visible v ON v.id = l.application_id
+		WHERE ($2::text = '' OR v.id = NULLIF($2, '')::uuid)
+		ORDER BY domain`, userID, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }

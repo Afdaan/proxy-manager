@@ -228,6 +228,7 @@ func (store *Store) UpdateProxyHost(ctx context.Context, userID string, params U
 	}
 
 	deployment, config, err := createDeploymentRecord(ctx, transaction, userID, CreateDeploymentParams{
+		workspaceID: current.ApplicationID, hostID: params.ID, domain: site.Domains[0], trigger: "proxy_host.update",
 		RequestID: params.RequestID,
 		SourceIP:  params.SourceIP,
 	})
@@ -316,6 +317,7 @@ func (store *Store) DeleteProxyHost(ctx context.Context, userID string, params D
 		return DeleteProxyHostResult{}, fmt.Errorf("write proxy host delete audit log: %w", err)
 	}
 	deployment, config, err := createDeploymentRecord(ctx, transaction, userID, CreateDeploymentParams{
+		workspaceID: current.ApplicationID, hostID: params.ID, domain: current.PrimaryDomain, trigger: "proxy_host.delete",
 		RequestID: params.RequestID,
 		SourceIP:  params.SourceIP,
 	})

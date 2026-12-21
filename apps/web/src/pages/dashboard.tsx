@@ -36,7 +36,11 @@ const fallbackFeatures: FeatureStatus[] = [
 export function DashboardPage() {
   const queryClient = useQueryClient()
   const { user, workspaceId, applications, showGateway, scopeKey } = useWorkspace()
-  const overviewQuery = useQuery({ queryKey: ['overview', scopeKey], queryFn: () => getSystemOverview(workspaceId) })
+  const overviewQuery = useQuery({
+    queryKey: ['overview', scopeKey],
+    queryFn: () => getSystemOverview(workspaceId),
+    refetchInterval: (query) => showGateway && query.state.data?.agentStatus === 'offline' ? 15000 : false,
+  })
   const deploymentsQuery = useQuery({
     queryKey: ['deployments', user.id],
     queryFn: getDeployments,
@@ -44,6 +48,7 @@ export function DashboardPage() {
     retry: false,
     refetchInterval: (query) => {
       const status = query.state.data?.[0]?.status
+      if (status === 'failed') return 15000
       return status && ['queued', 'validating', 'applying', 'retrying'].includes(status) ? 3000 : false
     },
   })
@@ -179,6 +184,15 @@ function RuntimeRow({ icon: Icon, name, note, status }: { icon: typeof Activity;
   )
 }
 
+const triggerLabels: Record<string, string> = {
+  'proxy_host.create': 'Host added',
+  'proxy_host.update': 'Host edited',
+  'proxy_host.delete': 'Host deleted',
+  'certificate.request': 'SSL requested',
+  'certificate.activate': 'SSL activation',
+  'gateway.retry': 'Manual retry',
+}
+
 function DeploymentPanel({
   agentOnline,
   canDeploy,
@@ -213,6 +227,15 @@ function DeploymentPanel({
             <p className="text-xs font-bold tracking-wide text-muted uppercase">Latest revision</p>
             <p className="mt-2 break-all font-mono text-xs">{latest.revision}</p>
             <p className="mt-2 text-xs text-muted">Generation {latest.generation} · {formatDeploymentTime(latest.createdAt)}</p>
+            <p className="mt-2 text-sm font-semibold">
+              {latest.activeGeneration ? `Last confirmed active generation: ${latest.activeGeneration}` : 'No confirmed active generation'}
+            </p>
+            <p className="mt-2 text-xs text-muted wrap-anywhere">
+              Revision trigger · {[triggerLabels[latest.trigger ?? ''], latest.domain, latest.workspace, latest.actor].filter(Boolean).join(' · ') || 'Unknown'}
+            </p>
+            {latest.status === 'failed' && (
+              <p className="mt-3 text-sm leading-5">Validation covers all workspaces. The triggering change may be unrelated to the failure. <Link className="underline" to="/proxy-hosts">Review proxy hosts</Link> and fix or disable the affected route. Saving retries the full configuration.</p>
+            )}
             {latest.errorMessage && <p className="mt-3 rounded-md border border-red-500/30 bg-red-500/10 p-3 text-xs leading-5 text-danger">{latest.errorMessage}</p>}
           </div>
         ) : (
@@ -225,7 +248,7 @@ function DeploymentPanel({
         )}
         {latest?.status === 'failed' && (
           <Button className="mt-5 w-full" disabled={!agentOnline || !canDeploy || pending} onClick={onRetry} variant="primary">
-            <RefreshCw className="size-4" /> {pending ? 'Retrying…' : 'Retry configuration'}
+            <RefreshCw className="size-4" /> {pending ? 'Retrying…' : 'Retry all workspaces'}
           </Button>
         )}
         {latest?.status === 'retrying' && <p className="mt-4 text-xs leading-5 text-muted">The gateway is temporarily unavailable. Retry runs automatically while the last valid revision remains active.</p>}

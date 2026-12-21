@@ -70,7 +70,11 @@ func (server Server) proxyHosts(response http.ResponseWriter, request *http.Requ
 	if server.writeProxyHostError(response, request, err) {
 		return
 	}
-	writeJSON(response, http.StatusOK, map[string]any{"proxyHosts": hosts})
+	removals, err := server.Store.PendingRemovals(request.Context(), auth.Session.User.ID, request.URL.Query().Get("workspaceId"))
+	if server.writeProxyHostError(response, request, err) {
+		return
+	}
+	writeJSON(response, http.StatusOK, map[string]any{"proxyHosts": hosts, "pendingRemovals": removals})
 }
 
 func (server Server) proxyHost(response http.ResponseWriter, request *http.Request) {

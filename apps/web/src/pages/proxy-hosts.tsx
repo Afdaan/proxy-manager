@@ -20,6 +20,7 @@ import {
   type Deployment,
   type ProxyHost,
   type ProxyHostDetail,
+  type ProxyHostList,
   type UpdateProxyHostInput,
   type UpstreamInput,
 } from '../api/client'
@@ -84,14 +85,8 @@ export function ProxyHostsPage() {
       if (!deployments) {
         return false
       }
-      if (lastAction?.kind === 'delete') {
-        const live = deployments.find((item) => item.id === lastAction.deployment.id)
-        if (!live || !pendingDeploymentStatuses.has(live.status)) {
-          return false
-        }
-        return 3000
-      }
       const latestStatus = deployments[0]?.status
+      if (latestStatus === 'failed') return 15000
       return latestStatus && pendingDeploymentStatuses.has(latestStatus) ? 3000 : false
     },
   })
@@ -99,13 +94,16 @@ export function ProxyHostsPage() {
     queryKey: hostsKey,
     queryFn: () => getProxyHosts(workspaceId),
     refetchInterval: (query) => {
-      if (query.state.data?.some((host) => ['applying', 'retrying'].includes(host.configurationStatus))) {
+      if (query.state.data?.proxyHosts.some((host) => ['pending', 'applying', 'retrying'].includes(host.configurationStatus))) {
         return 3000
       }
+      if (query.state.data?.pendingRemovals?.length || query.state.data?.proxyHosts.some((host) => host.configurationStatus === 'failed')) return 15000
       const latestStatus = deploymentsQuery.data?.[0]?.status
       return latestStatus && pendingDeploymentStatuses.has(latestStatus) ? 3000 : false
     },
   })
+  const hostRows = hostsQuery.data?.proxyHosts
+  const removals = hostsQuery.data?.pendingRemovals ?? []
   const detailQuery = useQuery({
     queryKey: ['proxy-host', editingHostID, scopeKey],
     queryFn: () => getProxyHost(editingHostID, workspaceId),
@@ -120,14 +118,16 @@ export function ProxyHostsPage() {
     setCreator('all')
     setLastAction({ kind: 'save', result, ssl })
     const host = result.proxyHost
-    queryClient.setQueryData<ProxyHost[]>(hostsKey, (hosts = []) => {
+    queryClient.setQueryData<ProxyHostList>(hostsKey, (data) => {
+      const hosts = data?.proxyHosts ?? []
       const previous = hosts.find((item) => item.id === host.id)
-      return mergeSavedHost(hosts, {
+      const proxyHosts = mergeSavedHost(hosts, {
         ...host,
         createdBy: previous?.createdBy ?? (created ? user.displayName : ''),
         createdById: previous?.createdById ?? (created ? user.id : ''),
         lastModifiedBy: user.displayName,
       }, access)
+      return { proxyHosts, pendingRemovals: data?.pendingRemovals ?? [] }
     })
     void invalidateGatewayQueries(queryClient)
     window.scrollTo(0, 0)
@@ -166,7 +166,9 @@ export function ProxyHostsPage() {
       setDeleteTarget(null)
       setEditingHostID('')
       setLastAction({ kind: 'delete', domain: variables.domain, deployment })
-      queryClient.setQueryData<ProxyHost[]>(hostsKey, (hosts) => hosts?.filter((host) => host.id !== variables.id))
+      queryClient.setQueryData<ProxyHostList>(hostsKey, (data) => data && {
+        ...data, proxyHosts: data.proxyHosts.filter((host) => host.id !== variables.id),
+      })
       void invalidateGatewayQueries(queryClient)
       window.scrollTo(0, 0)
     },
@@ -189,22 +191,22 @@ export function ProxyHostsPage() {
     : deleteMutation.isPending ? 'Deleting host'
     : createMutation.isPending || updateMutation.isPending ? 'Saving host' : ''
 
-  const creators = new Map((hostsQuery.data ?? []).map((host) => [host.createdById || 'unknown', host.createdBy || 'Unknown']))
+  const creators = new Map((hostRows ?? []).map((host) => [host.createdById || 'unknown', host.createdBy || 'Unknown']))
   const nameCounts = new Map<string, number>()
   for (const name of creators.values()) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1)
   const hosts = useMemo(() => {
     const query = search.trim().toLowerCase()
-    const rows = (hostsQuery.data ?? []).filter((host) => creator === 'all' || (host.createdById || 'unknown') === creator)
+    const rows = (hostRows ?? []).filter((host) => creator === 'all' || (host.createdById || 'unknown') === creator)
     const recent = lastAction?.kind === 'save' ? lastAction.result.proxyHost.id : null
     const ordered = recent ? rows.toSorted((a, b) => Number(b.id === recent) - Number(a.id === recent)) : rows
     if (!query) return ordered
     return ordered.filter((host) =>
       [host.name, host.primaryDomain, host.upstreamUrl, host.application, host.createdBy ?? ''].some((value) => value.toLowerCase().includes(query)),
     )
-  }, [hostsQuery.data, search, lastAction, creator])
+  }, [hostRows, search, lastAction, creator])
 
   const latestDeployment = showGateway ? deploymentsQuery.data?.[0] : undefined
-  const anyHostShowingIssue = hostsQuery.data?.some((host) => ['failed', 'retrying'].includes(host.configurationStatus)) ?? false
+  const anyHostShowingIssue = hostRows?.some((host) => ['failed', 'retrying'].includes(host.configurationStatus)) ?? false
   const showFallbackGatewayBanner = !lastAction && latestDeployment && ['failed', 'retrying'].includes(latestDeployment.status) && !anyHostShowingIssue
 
   return (
@@ -223,6 +225,14 @@ export function ProxyHostsPage() {
         <Alert>Publishing is blocked. {user?.platformAdmin ? 'Check Access → Workspaces → Restrictions.' : 'Ask a platform administrator to configure workspace restrictions.'}</Alert>
       )}
 
+      {removals.length > 0 && (
+        <Alert className="border-amber-500/40 wrap-anywhere" role="alert">
+          <p className="font-semibold">Removal pending on the gateway</p>
+          <p className="mt-1 text-sm">The last confirmed NGINX configuration still includes {removals.join(', ')}.</p>
+          {showGateway ? <Link className="text-sm underline" to="/">Check gateway status</Link>
+            : <p className="text-sm">Ask a platform administrator to check the gateway if this persists.</p>}
+        </Alert>
+      )}
       {lastAction && (
         <ActionBanner
           action={lastAction}
@@ -230,7 +240,7 @@ export function ProxyHostsPage() {
           onEdit={(id) => { resetMutations(); setEditingHostID(id) }}
           applications={applications}
           deployments={showGateway ? deploymentsQuery.data : undefined}
-          hosts={hostsQuery.data}
+          hosts={hostRows}
         />
       )}
       {showFallbackGatewayBanner && latestDeployment && (
@@ -402,6 +412,8 @@ export function ProxyHostsPage() {
                           {host.tlsMode !== 'off' && <Lock className="size-3.5" />}
                           <span className="md:hidden">SSL</span>
                           {host.tlsMode === 'off' ? 'Off' : host.tlsMode === 'automatic' ? 'Automatic' : host.tlsMode}
+                          {host.tlsStatus === 'failed' && <Badge tone="danger">SSL request failed</Badge>}
+                          {host.tlsStatus === 'pending' && <Badge tone="warning">SSL pending</Badge>}
                         </span>
                         {host.accessRestricted && (
                           <Tooltip content="Check deployment status to confirm enforcement">
@@ -1120,46 +1132,19 @@ function ActionBanner({
 }) {
   const dismiss = <Button aria-label="Dismiss notification" className="float-right size-8 px-0" variant="ghost" onClick={onDismiss}><X className="size-4" /></Button>
   if (action.kind === 'delete') {
-    const liveDeployment = deployments?.find((item) => item.id === action.deployment.id) ?? action.deployment
-    const status = liveDeployment.status
-    const failed = status === 'failed' || status === 'rolled_back'
-    const waiting = pendingDeploymentStatuses.has(status)
     return (
-      <Alert role={failed ? 'alert' : 'status'} className={`border-l-4 p-4 wrap-anywhere ${failed ? 'border-l-red-500' : waiting ? 'border-l-amber-400' : 'border-l-emerald-400'}`}>
+      <Alert role="status" className="wrap-anywhere">
         {dismiss}
-        <p className="text-sm font-bold">
-          {status === 'rolled_back'
-            ? `Deleted ${action.domain} from database, gateway rolled back`
-            : failed
-              ? `Deleted ${action.domain} from database, gateway rejected removal`
-              : waiting
-                ? `Deleted ${action.domain} from database, removal pending`
-                : status === 'superseded'
-                  ? `Deleted ${action.domain}; superseded by a newer revision`
-                  : `Deleted ${action.domain}`}
-        </p>
-        <p className="mt-1 text-xs leading-5 text-muted">
-          {failed
-            ? `${liveDeployment.errorMessage ? `${liveDeployment.errorMessage} ` : ''}The route may still be active on the previous NGINX revision. Check Overview to retry once resolved.`
-            : waiting
-              ? 'Existing traffic remains on the last valid revision until NGINX validates and reloads.'
-              : status === 'superseded'
-                ? 'A newer gateway configuration revision will apply the final state.'
-                : 'Route removed from the active NGINX configuration.'}
-        </p>
-        {failed && (
-          <Link className="mt-2 inline-block text-xs font-semibold underline" to="/">Open Overview</Link>
-        )}
+        <strong>{action.domain}</strong> removed from saved hosts.
+        {action.deployment.status === 'succeeded' ? ' Gateway updated.'
+          : ' Removal was not confirmed at save time. Check the gateway before reusing this domain.'}
       </Alert>
     )
   }
 
   const currentHost = hosts?.find((host) => host.id === action.result.proxyHost.id) ?? action.result.proxyHost
-  const liveDeployment = deployments?.find((item) => item.id === action.result.deployment.id) ?? action.result.deployment
-  const deploymentStatus = !deployments && currentHost.configurationStatus === 'active' ? 'succeeded' : liveDeployment.status
-  const failed = deploymentStatus === 'failed' || deploymentStatus === 'rolled_back' || currentHost.configurationStatus === 'failed'
-  const waiting = pendingDeploymentStatuses.has(deploymentStatus)
-  const succeeded = !failed && ['succeeded', 'superseded'].includes(deploymentStatus) && currentHost.configurationStatus === 'active'
+  const failed = currentHost.configurationStatus === 'failed'
+  const succeeded = currentHost.configurationStatus === 'active'
   if (succeeded) {
     const message = !currentHost.enabled ? 'saved as disabled.'
       : action.ssl === 'skipped' ? 'is active. SSL setup is still needed.'
@@ -1180,19 +1165,15 @@ function ActionBanner({
     <Alert role={failed ? 'alert' : 'status'} className={`border-l-4 p-4 wrap-anywhere ${failed ? 'border-l-red-500' : 'border-l-amber-400'}`}>
       {dismiss}
       <p className="text-sm font-bold">
-        {deploymentStatus === 'rolled_back'
-          ? 'Host saved, gateway rolled back'
-          : failed
-            ? 'Host saved, gateway rejected configuration'
-            : waiting ? 'Host saved, waiting for gateway' : 'Host saved, checking gateway status'}
+        {failed ? 'Host saved, gateway configuration failed' : 'Host saved, waiting for the gateway'}
       </p>
       <p className="mt-1 text-xs leading-5 text-muted">
         {action.ssl === 'skipped' && 'SSL was not requested. Set up HTTPS after the host is active. '}
         {currentHost.primaryDomain} · {failed
-          ? liveDeployment.errorMessage || currentHost.configurationError || 'Check Overview to inspect and retry.'
+          ? currentHost.configurationError || 'A platform administrator can review the gateway configuration.'
           : 'NGINX keeps the last valid configuration until the new revision is applied.'}
       </p>
-      {failed && (
+      {failed && deployments && (
         <Link className="mt-2 inline-block text-xs font-semibold underline" to="/">Open Overview</Link>
       )}
     </Alert>
@@ -1222,7 +1203,7 @@ function GatewayDeploymentBanner({ deployment }: { deployment: Deployment }) {
 function ConfigurationBadge({ host }: { host: ProxyHost }) {
   const tone = host.configurationStatus === 'active' ? 'success' : host.configurationStatus === 'failed' ? 'danger' : 'warning'
   if (!host.enabled && host.configurationStatus === 'active') return <Badge>Disabled</Badge>
-  const badge = <Badge className="capitalize" tabIndex={host.configurationError ? 0 : undefined} tone={tone}>{host.configurationStatus}</Badge>
+  const badge = <Badge className="capitalize" tabIndex={host.configurationError ? 0 : undefined} tone={tone}>{host.configurationStatus === 'pending' ? 'Queued' : host.configurationStatus}</Badge>
   return host.configurationError ? <Tooltip content={host.configurationError}>{badge}</Tooltip> : badge
 }
 

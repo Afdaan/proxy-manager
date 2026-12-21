@@ -1,6 +1,6 @@
 # Workspace dan akses multi-user
 
-**Status 3/5 fase selesai lokal · 21 Desember 2026**
+**Status 4/5 fase selesai lokal · 21 Desember 2026**
 
 Tujuan awalnya sederhana. Dua guru bisa mengelola host sekolah bersama. Teman yang hanya punya akses ke proyek pribadi tidak bisa melihat atau mengubah host sekolah. Platform Admin bisa melihat semua host, pembuatnya, dan status konfigurasi dari satu halaman.
 
@@ -9,7 +9,7 @@ Tujuan awalnya sederhana. Dua guru bisa mengelola host sekolah bersama. Teman ya
 | 1 | Buat workspace dan pasang role per anggota | Lulus tes lokal |
 | 2 | Batasi jaringan dan domain yang boleh dipublikasikan | Lulus tes lokal |
 | 3 | Pindah workspace, lihat seluruh host dan siapa yang mengubahnya | Lulus tes lokal |
-| 4 | Uji reconcile lintas workspace dan pemulihan saat gagal | Belum mulai |
+| 4 | Uji reconcile lintas workspace dan pemulihan saat gagal | Lulus tes lokal |
 | 5 | Migrasi dan uji terbatas di homelab | Belum mulai |
 
 Setiap fase mencakup backend, UI shadcn yang relevan, dan tes izin. Uji fase 1–4 di lingkungan terpisah. Buka akses tulis ke pengguna lain pada fase 5 setelah pengujian lulus.
@@ -68,12 +68,14 @@ Platform Admin punya seluruh kemampuan di atas dan mengatur batas workspace. Pis
 
 ## Fase 4 — Reconcile dan pemulihan
 
-- [ ] Pertahankan transaksi perubahan host dan antrean revisi lengkap, advisory lock, pemeriksaan versi, validasi NGINX, dan retry gangguan sementara. Scope daftar UI tidak boleh memfilter konfigurasi gateway.
-- [ ] Bedakan status tersimpan, menunggu, aktif dan gagal. Catat workspace, host dan aktor pemicu revisi. Jangan menyimpulkan penyebab kegagalan hanya dari user terakhir yang menekan Save.
-- [ ] Saat validasi gagal, pertahankan revisi aktif terakhir. Sediakan jalur admin untuk memperbaiki atau menonaktifkan perubahan bermasalah lalu reconcile ulang seluruh konfigurasi. Verifikasi perubahan sah workspace lain ikut diterapkan.
-- [ ] Uji dua penyimpanan bersamaan di workspace berbeda, edit bersamaan pada host yang sama, domain bentrok, agent offline, SSL gagal, penghapusan gagal diterapkan, dan revisi lama yang tergantikan.
+- [x] Pertahankan transaksi perubahan host dan antrean revisi lengkap, advisory lock, pemeriksaan versi, validasi NGINX, dan retry gangguan sementara. Scope daftar UI tidak boleh memfilter konfigurasi gateway.
+- [x] Bedakan status tersimpan, menunggu, aktif dan gagal. Catat workspace, host dan aktor pemicu revisi. Jangan menyimpulkan penyebab kegagalan hanya dari user terakhir yang menekan Save.
+- [x] Saat validasi gagal, pertahankan revisi aktif terakhir. Sediakan jalur admin untuk memperbaiki atau menonaktifkan perubahan bermasalah lalu reconcile ulang seluruh konfigurasi. Verifikasi perubahan sah workspace lain ikut diterapkan.
+- [x] Uji dua penyimpanan bersamaan di workspace berbeda, edit bersamaan pada host yang sama, domain bentrok, agent offline, SSL gagal, penghapusan gagal diterapkan, dan revisi lama yang tergantikan.
 
 **Lulus jika** host aktif lain tetap melayani trafik saat calon revisi ditolak. Setelah koreksi, revisi terbaru memuat semua host yang seharusnya aktif. Tidak ada status aktif palsu atau detail error lintas workspace.
+
+**Verifikasi lokal** memakai PostgreSQL sementara dan agent simulasi. Tes agent memeriksa pemulihan konfigurasi setelah validasi gagal. Trafik NGINX nyata belum diuji untuk fase ini.
 
 **Batas desain** satu revisi global yang tidak valid masih bisa menunda perubahan baru workspace lain. Target awal adalah menjaga trafik aktif dan menyediakan pemulihan yang teruji. Isolasi deployment penuh memerlukan desain tambahan.
 

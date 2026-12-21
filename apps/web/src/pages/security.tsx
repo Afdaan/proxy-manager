@@ -38,6 +38,7 @@ export function SecurityPage() {
   const hosts = useQuery({
     queryKey: ['proxy-hosts', scopeKey],
     queryFn: () => getProxyHosts(workspaceId),
+    select: (data) => data.proxyHosts,
   })
   return (
     <div className="page-enter space-y-5">

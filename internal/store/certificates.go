@@ -123,6 +123,7 @@ func (store *Store) PrepareAutomaticCertificate(ctx context.Context, userID stri
 		return CertificatePreparation{}, fmt.Errorf("write certificate request audit log: %w", err)
 	}
 	deployment, config, err := createDeploymentRecord(ctx, transaction, userID, CreateDeploymentParams{
+		workspaceID: detail.ApplicationID, hostID: params.ProxyHostID, domain: detail.PrimaryDomain, trigger: "certificate.request",
 		RequestID: params.RequestID,
 		SourceIP:  params.SourceIP,
 	})
@@ -235,6 +236,7 @@ func (store *Store) ActivateAutomaticCertificate(ctx context.Context, userID, pr
 		return CreateProxyHostResult{}, fmt.Errorf("write certificate activation audit log: %w", err)
 	}
 	deployment, config, err := createDeploymentRecord(ctx, transaction, userID, CreateDeploymentParams{
+		workspaceID: detail.ApplicationID, hostID: proxyHostID, domain: detail.PrimaryDomain, trigger: "certificate.activate",
 		RequestID: requestID,
 		SourceIP:  sourceIP,
 	})

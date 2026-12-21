@@ -13,14 +13,19 @@ import (
 )
 
 type Deployment struct {
-	ID           string     `json:"id"`
-	Generation   uint64     `json:"generation"`
-	Revision     string     `json:"revision"`
-	Status       string     `json:"status"`
-	ErrorMessage string     `json:"errorMessage,omitempty"`
-	StartedAt    *time.Time `json:"startedAt,omitempty"`
-	FinishedAt   *time.Time `json:"finishedAt,omitempty"`
-	CreatedAt    time.Time  `json:"createdAt"`
+	ActiveGeneration uint64     `json:"activeGeneration,omitempty"`
+	Actor            string     `json:"actor,omitempty"`
+	Workspace        string     `json:"workspace,omitempty"`
+	Trigger          string     `json:"trigger,omitempty"`
+	Domain           string     `json:"domain,omitempty"`
+	ID               string     `json:"id"`
+	Generation       uint64     `json:"generation"`
+	Revision         string     `json:"revision"`
+	Status           string     `json:"status"`
+	ErrorMessage     string     `json:"errorMessage,omitempty"`
+	StartedAt        *time.Time `json:"startedAt,omitempty"`
+	FinishedAt       *time.Time `json:"finishedAt,omitempty"`
+	CreatedAt        time.Time  `json:"createdAt"`
 }
 
 type PreparedDeployment struct {
@@ -30,8 +35,9 @@ type PreparedDeployment struct {
 }
 
 type CreateDeploymentParams struct {
-	RequestID string
-	SourceIP  string
+	workspaceID, hostID, domain, trigger string
+	RequestID                            string
+	SourceIP                             string
 }
 
 func (store *Store) CreateDeployment(ctx context.Context, userID string, params CreateDeploymentParams) (Deployment, model.GatewayConfig, error) {
@@ -51,6 +57,7 @@ func (store *Store) CreateDeployment(ctx context.Context, userID string, params 
 	if !allowed {
 		return Deployment{}, model.GatewayConfig{}, ErrForbidden
 	}
+	params.trigger = "gateway.retry"
 	deployment, config, err := createDeploymentRecord(ctx, transaction, userID, params)
 	if err != nil {
 		return Deployment{}, model.GatewayConfig{}, err
@@ -98,13 +105,15 @@ func createDeploymentRecord(ctx context.Context, transaction pgx.Tx, userID stri
 	}
 	if _, err := transaction.Exec(ctx, `
 		INSERT INTO audit_logs (
-		    actor_user_id, action, resource_type, resource_id, request_id, source_ip, details
-		) VALUES ($1, 'deployment.create', 'deployment', $2, $3, NULLIF($4, '')::inet, $5)`,
+		    actor_user_id, action, resource_type, resource_id, request_id, source_ip, details, application_id
+		) VALUES ($1, 'deployment.create', 'deployment', $2, $3, NULLIF($4, '')::inet, $5, NULLIF($6, '')::uuid)`,
 		userID,
 		deploymentID,
 		params.RequestID,
 		params.SourceIP,
-		map[string]any{"generation": generation, "revision": revision, "proxyHosts": len(config.Sites)},
+		map[string]any{"generation": generation, "revision": revision, "proxyHosts": len(config.Sites),
+			"trigger": params.trigger, "hostId": params.hostID, "domain": params.domain},
+		params.workspaceID,
 	); err != nil {
 		return Deployment{}, model.GatewayConfig{}, fmt.Errorf("write deployment audit log: %w", err)
 	}
@@ -194,7 +203,9 @@ func (store *Store) PrepareDeployment(ctx context.Context, deploymentID string) 
 	).Scan(&newerExists); err != nil {
 		return PreparedDeployment{}, fmt.Errorf("check newer deployment: %w", err)
 	}
-	if newerExists && prepared.Deployment.Status != "applying" {
+	// The reconcile lock excludes a live apply. Never replay an abandoned
+	// revision after a newer full snapshot has been queued.
+	if newerExists {
 		prepared.Deployment, err = transitionDeploymentTx(ctx, transaction, deploymentID, prepared.Deployment.Status, "superseded", "newer gateway configuration is available")
 		if err != nil {
 			return PreparedDeployment{}, err
@@ -327,11 +338,15 @@ func (store *Store) CompleteDeployment(ctx context.Context, deploymentID string)
 	if err != nil {
 		return Deployment{}, err
 	}
-	if _, err := transaction.Exec(ctx, `
+	tag, err := transaction.Exec(ctx, `
 		UPDATE gateway_state
 		SET active_generation = $1, updated_at = now()
-		WHERE singleton = true`, deployment.Generation); err != nil {
+		WHERE singleton AND (active_generation IS NULL OR active_generation <= $1)`, deployment.Generation)
+	if err != nil {
 		return Deployment{}, fmt.Errorf("record active generation: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return Deployment{}, ErrConflict
 	}
 	if err := transaction.Commit(ctx); err != nil {
 		return Deployment{}, fmt.Errorf("commit deployment completion: %w", err)
@@ -403,9 +418,19 @@ func (store *Store) ListDeployments(ctx context.Context, userID string, limit in
 		       COALESCE(deployment_runs.error_message, ''),
 		       deployment_runs.started_at,
 		       deployment_runs.finished_at,
-		       deployment_runs.created_at
+		       deployment_runs.created_at,
+		       COALESCE(gateway_state.active_generation, 0),
+		       users.display_name,
+		       COALESCE(applications.name, ''),
+		       COALESCE(event.details->>'trigger', ''),
+		       COALESCE(event.details->>'domain', '')
 		FROM deployment_runs
 		JOIN config_revisions ON config_revisions.id = deployment_runs.config_revision_id
+		JOIN users ON users.id = config_revisions.created_by
+		CROSS JOIN gateway_state
+		LEFT JOIN audit_logs event ON event.resource_id = deployment_runs.id::text
+		  AND event.resource_type = 'deployment' AND event.action = 'deployment.create'
+		LEFT JOIN applications ON applications.id = event.application_id
 		ORDER BY config_revisions.generation DESC
 		LIMIT $1`, limit)
 	if err != nil {
@@ -425,6 +450,7 @@ func (store *Store) ListDeployments(ctx context.Context, userID string, limit in
 			&deployment.StartedAt,
 			&deployment.FinishedAt,
 			&deployment.CreatedAt,
+			&deployment.ActiveGeneration, &deployment.Actor, &deployment.Workspace, &deployment.Trigger, &deployment.Domain,
 		); err != nil {
 			return nil, fmt.Errorf("scan deployment: %w", err)
 		}

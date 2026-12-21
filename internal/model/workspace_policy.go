@@ -11,6 +11,7 @@ import (
 )
 
 type WorkspacePolicy struct {
+	Unrestricted    bool     `json:"unrestricted"`
 	AllowedNetworks []string `json:"allowedNetworks"`
 	AllowedPorts    []string `json:"allowedPorts"`
 	AllowedDomains  []string `json:"allowedDomains"`
@@ -97,7 +98,7 @@ func (p WorkspacePolicy) Check(site Site, protected []netip.Prefix) error {
 	if err != nil {
 		return err
 	}
-	if !p.AllowSSL && site.TLS.Mode != "" && site.TLS.Mode != "off" {
+	if !p.Unrestricted && !p.AllowSSL && site.TLS.Mode != "" && site.TLS.Mode != "off" {
 		return errors.New("workspace does not allow public HTTPS")
 	}
 	if len(site.Domains) == 0 || len(site.Upstreams) == 0 {
@@ -105,7 +106,7 @@ func (p WorkspacePolicy) Check(site Site, protected []netip.Prefix) error {
 	}
 	for i, raw := range site.Domains {
 		domain, err := NormalizeDomain(raw)
-		if err != nil || len(domain) > 253 || !slices.ContainsFunc(rules.domains, func(rule string) bool {
+		if err != nil || len(domain) > 253 || !p.Unrestricted && !slices.ContainsFunc(rules.domains, func(rule string) bool {
 			return domain == rule || (rule[0] == '.' && strings.HasSuffix(domain, rule))
 		}) {
 			return fmt.Errorf("domain %d is not allowed by this workspace", i+1)
@@ -119,7 +120,7 @@ func (p WorkspacePolicy) Check(site Site, protected []netip.Prefix) error {
 		addr, err := netip.ParseAddr(u.Hostname())
 		contains := func(n netip.Prefix) bool { return n.Contains(addr) }
 		if err != nil || !addr.IsGlobalUnicast() || addr.Is4In6() || addr.Zone() != "" ||
-			!slices.ContainsFunc(rules.networks, contains) || slices.ContainsFunc(specialBackends, contains) ||
+			(!p.Unrestricted && !slices.ContainsFunc(rules.networks, contains)) || slices.ContainsFunc(specialBackends, contains) ||
 			slices.ContainsFunc(protected, contains) {
 			return fmt.Errorf("backend %d requires an allowed IP address", i+1)
 		}
@@ -130,7 +131,7 @@ func (p WorkspacePolicy) Check(site Site, protected []netip.Prefix) error {
 		if u.Port() != "" {
 			port, err = strconv.ParseUint(u.Port(), 10, 16)
 		}
-		if err != nil || !slices.ContainsFunc(rules.ports, func(r portRange) bool { return r.first <= port && port <= r.last }) {
+		if err != nil || port == 0 || !p.Unrestricted && !slices.ContainsFunc(rules.ports, func(r portRange) bool { return r.first <= port && port <= r.last }) {
 			return fmt.Errorf("backend %d port is not allowed by this workspace", i+1)
 		}
 	}

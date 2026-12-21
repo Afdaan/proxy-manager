@@ -200,12 +200,12 @@ platform administrator cannot be disabled or demoted.
 
 ### Workspace restrictions
 
-New workspaces, including Default on a fresh install, start with publishing blocked.
+The dashboard defaults to **Unrestricted** for new workspaces, including Default on fresh installs. Choose **Restricted** at creation to block publishing until the allowlists are ready. Existing workspaces keep their current permissions.
 Existing sites keep running. Only platform admins can publish in legacy workspaces until the first policy is saved.
 
 1. Optionally open **Access → Workspaces → Protected IPs** as a platform admin. Enter router, gateway or management addresses and CIDRs, including IPv6 where applicable. The list starts empty and applies across workspaces immediately after saving. Clear it to remove the extra blocks.
-2. Open **Access → Workspaces → Restrictions**. Review hostname backends. Use literal IPs for all restricted backends, including backups. Grant only the required IPs, ports and domains. For example, allow `192.168.255.10`, `8080` and `*.school.example.org`. The wildcard includes nested subdomains and excludes the apex. Public SSL is a separate permission.
-3. Preview impact. Fix or disable conflicting hosts and wait for the gateway to apply those changes. Preview again and save. Saving enables restrictions permanently, including for admins. Empty lists block publication.
+2. Open **Access → Workspaces → Restrictions**. Choose **Unrestricted** to skip workspace allowlists and permit SSL according to role. Both modes require literal backend IPs, including backups, and enforce protected addresses. Choose **Restricted** to limit publishing. Grant only the required IPs, ports and domains. For example, allow `192.168.255.10`, `8080` and `*.school.example.org`. The wildcard includes nested subdomains and excludes the apex. Public SSL is a separate permission.
+3. For Restricted mode, preview impact. Fix or disable conflicting hosts and wait for the gateway to apply those changes. Preview again and save. Restrictions apply to admins too. Empty lists block restricted publication. Switching to Unrestricted keeps previously saved lists for later.
 
 Protected addresses override workspace allowances. Conflicting live or pending hosts prevent saving. Legacy hostname backends cannot be checked against IP ranges. Replace them with literal IPs before relying on the block list. Use network firewall rules for independent enforcement.
 

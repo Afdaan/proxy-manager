@@ -48,7 +48,7 @@ Platform Admin punya seluruh kemampuan di atas dan mengatur batas workspace. Pis
 
 ## Fase 2 — Batas jaringan dan domain
 
-- [x] Platform Admin mengatur IP/CIDR, rentang port, domain yang diizinkan, serta izin SSL per workspace. Workspace baru tanpa kebijakan tidak dapat mempublikasikan host.
+- [x] Platform Admin mengatur IP/CIDR, rentang port, domain yang diizinkan, serta izin SSL per workspace. Workspace baru di dashboard memakai Unrestricted secara default. Restricted memblokir publikasi bila salah satu daftar izin kosong. Kedua mode mengikuti Protected IPs dan role.
 - [x] Terapkan aturan pada domain utama, seluruh alias, backend utama, tambahan dan cadangan, termasuk port implisit HTTP/HTTPS. Periksa juga saat enable, request SSL dan sebelum aktivasi. Pastikan pencocokan subdomain menghormati batas label DNS.
 - [x] Mulai dengan IP literal untuk workspace terbatas. Blokir loopback, link-local, alamat pengelolaan gateway, router dan Proxmox. Inventarisasi hostname lama sebelum migrasi. Hindari izin berbasis hasil resolusi DNS satu kali.
 - [x] Tampilkan dampak sebelum memperketat kebijakan. Tolak perubahan yang meninggalkan host aktif melanggar aturan sampai host diperbaiki atau dinonaktifkan. Cegah revisi antrean lama melewati aturan baru.

@@ -12,11 +12,12 @@ import { Card } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
 import { Select, SelectItem } from '../components/ui/select'
-import { ProtectedNetworksEditor, WorkspacePolicyEditor } from './workspace-policy-editor'
+import { ProtectedNetworksEditor, PublishingMode, WorkspacePolicyEditor } from './workspace-policy-editor'
 
 export function WorkspacePanel({ admin, userId }: { admin: boolean; userId: string }) {
   const client = useQueryClient()
   const apps = useQuery({ queryKey: ['applications', userId, admin], queryFn: getApplications })
+  const [unrestricted, setUnrestricted] = useState(true)
   const [selected, setSelected] = useState('')
   const [mode, setMode] = useState<'create' | 'rename' | 'policy' | 'networks' | null>(null)
   const workspaces = apps.data?.filter((app) => admin || app.canManageMembers) ?? []
@@ -25,7 +26,7 @@ export function WorkspacePanel({ admin, userId }: { admin: boolean; userId: stri
     mutationFn: async (data: FormData) => {
       const name = String(data.get('name')).trim()
       if (mode === 'create') {
-        return createWorkspace({ name, slug: String(data.get('slug')), ownerEmail: String(data.get('ownerEmail')).trim() })
+        return createWorkspace({ name, unrestricted, slug: String(data.get('slug')), ownerEmail: String(data.get('ownerEmail')).trim() })
       }
       await renameWorkspace(current.id, name)
       return { id: current.id }
@@ -56,7 +57,7 @@ export function WorkspacePanel({ admin, userId }: { admin: boolean; userId: stri
             <Button onClick={() => setMode('networks')}>Protected IPs</Button>
             {current && <Button onClick={() => setMode('policy')}>Restrictions</Button>}
             {current && <Button onClick={() => { save.reset(); setMode('rename') }}>Rename</Button>}
-            <Button variant="primary" onClick={() => { save.reset(); setMode('create') }}>
+            <Button variant="primary" onClick={() => { save.reset(); setUnrestricted(true); setMode('create') }}>
               <Plus className="size-4" /> New workspace
             </Button>
           </div>
@@ -84,6 +85,7 @@ export function WorkspacePanel({ admin, userId }: { admin: boolean; userId: stri
               </Label>
             </div>
           )}
+          {mode === 'create' && <PublishingMode unrestricted={unrestricted} onChange={setUnrestricted} disabled={save.isPending} />}
           {save.error && <Alert className="text-danger">{save.error instanceof APIError ? save.error.message : 'Could not save workspace.'}</Alert>}
           <div className="flex justify-end gap-2">
             <Button type="button" disabled={save.isPending} onClick={() => setMode(null)}>Cancel</Button>

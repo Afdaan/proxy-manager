@@ -15,12 +15,15 @@ func workspaceChange(r *http.Request) store.WorkspaceChange {
 }
 
 func (server Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
-	var input struct{ Name, Slug, OwnerEmail string }
+	var input struct {
+		Name, Slug, OwnerEmail string
+		Unrestricted           bool
+	}
 	if err := decodeJSON(w, r, &input, 4096); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	id, err := server.Store.SaveWorkspace(r.Context(), workspaceChange(r), input.Name, strings.TrimSpace(input.Slug), input.OwnerEmail)
+	id, err := server.Store.SaveWorkspace(r.Context(), workspaceChange(r), input.Name, strings.TrimSpace(input.Slug), input.OwnerEmail, input.Unrestricted)
 	if server.writeAccessError(w, r, err, "workspace slug is already taken") {
 		return
 	}
@@ -33,7 +36,7 @@ func (server Server) renameWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	_, err := server.Store.SaveWorkspace(r.Context(), workspaceChange(r), input.Name, "", "")
+	_, err := server.Store.SaveWorkspace(r.Context(), workspaceChange(r), input.Name, "", "", false)
 	if !server.writeWorkspaceError(w, r, err) {
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -93,7 +96,11 @@ func (server Server) workspacePolicy(w http.ResponseWriter, r *http.Request) {
 	result, err := server.Store.WorkspacePolicy(r.Context(), workspaceChange(r), input.Policy, input.Version, r.Method == http.MethodPut)
 	switch {
 	case errors.Is(err, store.ErrConflict):
-		writeError(w, http.StatusConflict, "policy_conflict", "Active hosts conflict with these restrictions. Preview again.")
+		message := "Active hosts conflict with these restrictions. Preview again."
+		if input.Policy != nil && input.Policy.Unrestricted && len(result.Conflicts) > 0 {
+			message = "Fix or disable conflicting hosts first. " + strings.Join(result.Conflicts, "; ")
+		}
+		writeError(w, http.StatusConflict, "policy_conflict", message)
 	case errors.Is(err, store.ErrStaleVersion):
 		writeError(w, http.StatusConflict, "stale_version", "Workspace changed. Reload before saving.")
 	case errors.Is(err, store.ErrValidation):

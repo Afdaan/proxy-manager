@@ -65,3 +65,18 @@ func TestWorkspacePolicyValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestUnrestrictedWorkspace(t *testing.T) {
+	p := WorkspacePolicy{Unrestricted: true, AllowedNetworks: []string{"10.0.0.1"}, AllowedPorts: []string{"443"}, AllowedDomains: []string{"other.example.org"}}
+	protected := []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}
+	site := Site{Domains: []string{"test.example.org"}, TLS: TLSPolicy{Mode: "automatic"}, Upstreams: []Upstream{{URL: "http://10.0.0.5:8080"}}}
+	if err := p.Check(site, protected); err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range []string{"192.168.1.1", "127.0.0.1", "169.254.1.1", "[::1]", "[::ffff:192.168.1.1]", "router.local"} {
+		site.Upstreams[0].URL = "http://" + addr
+		if err := p.Check(site, protected); err == nil {
+			t.Errorf("unsafe backend %s", addr)
+		}
+	}
+}

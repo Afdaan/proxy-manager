@@ -280,6 +280,7 @@ export async function getDeployments(): Promise<Deployment[]> {
 }
 
 export interface WorkspacePolicy {
+  unrestricted: boolean
   allowedNetworks: string[]
   allowedPorts: string[]
   allowedDomains: string[]
@@ -313,7 +314,7 @@ export interface WorkspaceMember {
   version: number
 }
 
-export function createWorkspace(input: { name: string; slug: string; ownerEmail: string }) {
+export function createWorkspace(input: { name: string; slug: string; ownerEmail: string; unrestricted: boolean }) {
   return request<{ id: string }>('/api/v1/workspaces', { method: 'POST', body: JSON.stringify(input) })
 }
 

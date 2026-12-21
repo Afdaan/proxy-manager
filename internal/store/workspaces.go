@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/afdaan/proxy-manager/internal/model"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -35,8 +36,12 @@ func validWorkspaceID(id string) bool {
 	return len(id) == 36 && uuid.Scan(id) == nil && uuid.String() == strings.ToLower(id)
 }
 
+func initialWorkspacePolicy(unrestricted bool) model.WorkspacePolicy {
+	return model.WorkspacePolicy{Unrestricted: unrestricted, AllowedNetworks: []string{}, AllowedPorts: []string{}, AllowedDomains: []string{}}
+}
+
 // Serialize with account edits. READ COMMITTED takes a fresh snapshot after the advisory lock.
-func (store *Store) SaveWorkspace(ctx context.Context, change WorkspaceChange, name, slug, ownerEmail string) (string, error) {
+func (store *Store) SaveWorkspace(ctx context.Context, change WorkspaceChange, name, slug, ownerEmail string, unrestricted bool) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 120 || strings.ContainsRune(name, 0) {
 		return "", errors.New("workspace name must contain 1 to 120 bytes")
@@ -76,7 +81,7 @@ func (store *Store) SaveWorkspace(ctx context.Context, change WorkspaceChange, n
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "INSERT INTO applications (id,name,slug,created_by) VALUES ($1,$2,$3,$4)", change.ID, name, slug, change.ActorID)
+		_, err = tx.Exec(ctx, "INSERT INTO applications (id,name,slug,created_by,policy) VALUES ($1,$2,$3,$4,$5)", change.ID, name, slug, change.ActorID, initialWorkspacePolicy(unrestricted))
 		if isUniqueViolation(err) {
 			return ErrConflict
 		}
@@ -94,7 +99,7 @@ func (store *Store) SaveWorkspace(ctx context.Context, change WorkspaceChange, n
 		if _, err = tx.Exec(ctx, "INSERT INTO application_memberships (application_id,user_id,role_id) VALUES ($1,$2,$3)", change.ID, owner, applicationOwnerRoleID); err != nil {
 			return err
 		}
-		return insertAuditLog(ctx, tx, change.ActorID, "workspace.create", "application", change.ID, change.RequestID, change.SourceIP, map[string]any{"name": name, "slug": slug, "ownerId": owner})
+		return insertAuditLog(ctx, tx, change.ActorID, "workspace.create", "application", change.ID, change.RequestID, change.SourceIP, map[string]any{"name": name, "slug": slug, "ownerId": owner, "unrestricted": unrestricted})
 	})
 	return change.ID, err
 }

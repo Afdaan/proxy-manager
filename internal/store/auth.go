@@ -92,7 +92,7 @@ func (store *Store) BootstrapAdmin(ctx context.Context, email, displayName, pass
 		return false, fmt.Errorf("assign platform administrator: %w", err)
 	}
 	if _, err := transaction.Exec(ctx, `
-		INSERT INTO applications (id, name, slug, created_by) VALUES ($1, 'Default', 'default', $2)`, applicationID, userID); err != nil {
+		INSERT INTO applications (id, name, slug, created_by, policy) VALUES ($1, 'Default', 'default', $2, $3)`, applicationID, userID, initialWorkspacePolicy(true)); err != nil {
 		return false, fmt.Errorf("create default application: %w", err)
 	}
 	if _, err := transaction.Exec(ctx, `

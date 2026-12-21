@@ -48,9 +48,9 @@ func TestWorkspaceIsolation(t *testing.T) {
 	_, err = pool.Exec(ctx, "INSERT INTO user_platform_roles VALUES($1,$2)", admin, platformAdminRoleID)
 	check(err)
 	change := WorkspaceChange{ActorID: admin, RequestID: "test"}
-	a, err := s.SaveWorkspace(ctx, change, "School", "school", owner+"@example.org")
+	a, err := s.SaveWorkspace(ctx, change, "School", "school", owner+"@example.org", false)
 	check(err)
-	b, err := s.SaveWorkspace(ctx, change, "Private", "private", admin+"@example.org")
+	b, err := s.SaveWorkspace(ctx, change, "Private", "private", admin+"@example.org", true)
 	check(err)
 	change.ID = a
 	change.ActorID = owner
@@ -100,6 +100,9 @@ func TestWorkspaceIsolation(t *testing.T) {
 		target := WorkspaceChange{ID: id, ActorID: admin, RequestID: "test"}
 		initial, err := s.WorkspacePolicy(ctx, target, nil, 0, false)
 		check(err)
+		if initial.Policy.Unrestricted != (id == b) {
+			t.Fatal("wrong initial mode")
+		}
 		_, err = s.WorkspacePolicy(ctx, target, &policy, initial.Version, true)
 		check(err)
 		if _, err = s.WorkspacePolicy(ctx, target, &policy, initial.Version, true); !errors.Is(err, ErrStaleVersion) {
@@ -331,6 +334,35 @@ func TestWorkspaceIsolation(t *testing.T) {
 	saved.Networks = []string{}
 	_, err = s.GatewayNetworks(ctx, school, &saved)
 	check(err)
+	// Switching modes preserves saved allowlists. Only a platform admin can change mode.
+	state, err := s.WorkspacePolicy(ctx, school, nil, 0, false)
+	check(err)
+	open := *state.Policy
+	open.Unrestricted = true
+	if _, err = s.WorkspacePolicy(ctx, change, &open, state.Version, true); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("owner changed mode: %v", err)
+	}
+	state, err = s.WorkspacePolicy(ctx, school, &open, state.Version, true)
+	check(err)
+	apps, err = s.ListApplications(ctx, owner)
+	check(err)
+	if len(apps) != 1 || !apps[0].CanPublish || !apps[0].AllowSSL {
+		t.Fatalf("unrestricted permissions: %+v", apps)
+	}
+	params.PrimaryDomain = "another.example.net"
+	params.Upstreams = []model.Upstream{{URL: "http://10.10.10.10:9130"}}
+	_, err = s.CreateProxyHost(ctx, owner, params)
+	check(err)
+	state, err = s.WorkspacePolicy(ctx, school, nil, 0, false)
+	check(err)
+	if !state.Policy.Unrestricted || len(state.Policy.AllowedNetworks) != 1 {
+		t.Fatal("stored rules lost")
+	}
+	state.Policy.Unrestricted = false
+	if _, err = s.WorkspacePolicy(ctx, school, state.Policy, state.Version, true); !errors.Is(err, ErrConflict) {
+		t.Fatalf("unsafe restriction: %v", err)
+	}
+
 	// Simulate a workspace predating the policy migration.
 	_, err = pool.Exec(ctx, "UPDATE applications SET policy=NULL WHERE id=$1", a)
 	check(err)

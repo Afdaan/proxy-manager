@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildUpstreamURL, isIPv6Literal, mergeSavedHost, parseUpstreamURL, splitEntries } from './proxy-host-form'
+import { buildUpstreamURL, certificateForNewHost, isIPv6Literal, mergeSavedHost, parseUpstreamURL, splitEntries } from './proxy-host-form'
 
 describe('proxy-host-form helpers', () => {
+  it('requests SSL only for an active new host and preserves the redirect choice', () => {
+    const host = { id: 'new', version: 3, enabled: true, configurationStatus: 'active' } as const
+    const ssl = { email: 'admin@example.com', redirectHttp: false }
+    expect(certificateForNewHost(host, 'succeeded', ssl)).toEqual({ id: 'new', version: 3, ...ssl })
+    expect(certificateForNewHost(host, 'succeeded')).toBeUndefined()
+    expect(certificateForNewHost(host, 'queued', ssl)).toBeUndefined()
+    expect(certificateForNewHost(host, 'failed', ssl)).toBeUndefined()
+    expect(certificateForNewHost({ ...host, configurationStatus: 'applying' }, 'succeeded', ssl)).toBeUndefined()
+    expect(certificateForNewHost({ ...host, enabled: false }, 'succeeded', ssl)).toBeUndefined()
+  })
+
   it('shows a saved host once, preserving gateway status and unchanged IP rules until refresh', () => {
     const host = {
       id: '1', applicationId: 'a', application: 'Home', name: 'Test', primaryDomain: 'test.example.com',

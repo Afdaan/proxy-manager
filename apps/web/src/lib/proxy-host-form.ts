@@ -1,4 +1,15 @@
-import type { CreateProxyHostInput, ProxyHost } from '../api/client'
+import type { CreateProxyHostInput, Deployment, ProxyHost } from '../api/client'
+
+export type CertificateOptions = { email: string; redirectHttp: boolean }
+
+export function certificateForNewHost(
+  host: Pick<ProxyHost, 'id' | 'version' | 'configurationStatus' | 'enabled'>,
+  deployment: Deployment['status'],
+  options?: CertificateOptions,
+) {
+  if (!options || !host.enabled || deployment !== 'succeeded' || host.configurationStatus !== 'active') return
+  return { id: host.id, version: host.version, ...options }
+}
 
 export function mergeSavedHost(hosts: ProxyHost[], host: ProxyHost, access?: CreateProxyHostInput['access']) {
   // Mutation responses omit the list's computed IP restriction flag.

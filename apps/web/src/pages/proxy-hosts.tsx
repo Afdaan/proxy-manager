@@ -45,7 +45,7 @@ import { Textarea } from '../components/ui/textarea'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
-import { buildUpstreamURL, isIPv6Literal, mergeSavedHost, parseUpstreamURL, splitEntries } from '../lib/proxy-host-form'
+import { buildUpstreamURL, certificateForNewHost, type CertificateOptions, isIPv6Literal, mergeSavedHost, parseUpstreamURL, splitEntries } from '../lib/proxy-host-form'
 
 const defaultBackend = (): UpstreamInput => ({
   url: '',
@@ -59,7 +59,7 @@ const pendingDeploymentStatuses = new Set(['queued', 'validating', 'applying', '
 
 type HostFormInput = CreateProxyHostInput & { enabled: boolean }
 type LastAction =
-  | { kind: 'save'; result: CreateProxyHostResult }
+  | { kind: 'save'; result: CreateProxyHostResult; ssl?: 'skipped' | 'configured' }
   | { kind: 'delete'; domain: string; deployment: Deployment }
 
 export function ProxyHostsPage() {
@@ -69,6 +69,7 @@ export function ProxyHostsPage() {
   const [lastAction, setLastAction] = useState<LastAction | null>(null)
   const [search, setSearch] = useState('')
   const queryClient = useQueryClient()
+  const user = queryClient.getQueryData<User>(['session'])
   const applicationsQuery = useQuery({ queryKey: ['applications'], queryFn: getApplications })
   const deploymentsQuery = useQuery({
     queryKey: ['deployments'],
@@ -111,34 +112,42 @@ export function ProxyHostsPage() {
     gcTime: 0,
   })
 
-  function saved(result: CreateProxyHostResult, access?: CreateProxyHostInput['access']) {
+  function saved(result: CreateProxyHostResult, access?: CreateProxyHostInput['access'], ssl?: 'skipped' | 'configured') {
     setCreating(false)
     setEditingHostID('')
     setSearch('')
-    setLastAction({ kind: 'save', result })
+    setLastAction({ kind: 'save', result, ssl })
     const host = result.proxyHost
     queryClient.setQueryData<ProxyHost[]>(['proxy-hosts'], (hosts = []) => mergeSavedHost(hosts, host, access))
     void invalidateGatewayQueries(queryClient)
     window.scrollTo(0, 0)
   }
 
-  const createMutation = useMutation({
-    mutationFn: createProxyHost,
-    onSuccess: (result, input) => saved(result, input.access),
-  })
   const updateMutation = useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateProxyHostInput }) => updateProxyHost(id, input),
     onSuccess: (result, { input }) => saved(result, input.access),
   })
   const certificateMutation = useMutation({
-    mutationFn: ({ id, email, version, redirectHttp }: { id: string; email: string; version: number; redirectHttp: boolean }) =>
+    mutationFn: ({ id, email, version, redirectHttp }: CertificateOptions & { id: string; version: number }) =>
       requestAutomaticCertificate(id, email, version, redirectHttp),
-    onSuccess: (result) => saved(result),
+    onSuccess: (result) => saved(result, undefined, 'configured'),
     onError: async (_error, variables) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['proxy-hosts'] }),
         queryClient.invalidateQueries({ queryKey: ['proxy-host', variables.id] }),
       ])
+    },
+  })
+  const createMutation = useMutation({
+    mutationFn: ({ input }: { input: CreateProxyHostInput; ssl?: CertificateOptions }) => createProxyHost(input),
+    onSuccess: (result, { input, ssl }) => {
+      const request = certificateForNewHost(result.proxyHost, result.deployment.status, ssl)
+      saved(result, input.access, ssl && !request ? 'skipped' : undefined)
+      if (!request) return
+      certificateMutation.mutate(request, {
+        // A failed issuance can bump the host version. Reopen with fresh data for a certificate-only retry.
+        onError: () => setEditingHostID(request.id),
+      })
     },
   })
   const deleteMutation = useMutation({
@@ -211,9 +220,13 @@ export function ProxyHostsPage() {
         <GatewayDeploymentBanner deployment={latestDeployment} />
       )}
 
-      {(creating || editingHostID) && (
-        <HostDialog creating={creating} busy={busy} onCancel={closeForms}>
-          {applicationsQuery.isPending || (editingHostID && detailQuery.isPending) ? (
+      {(creating || editingHostID || certificateMutation.isPending) && (
+        <HostDialog creating={!editingHostID} busy={busy} onCancel={closeForms}>
+          {certificateMutation.isPending && !editingHostID ? (
+            <p className="flex items-center gap-2 p-6 text-sm" role="status">
+              <Spinner aria-hidden="true" /> Host saved. Requesting a Let’s Encrypt certificate…
+            </p>
+          ) : applicationsQuery.isPending || (editingHostID && detailQuery.isPending) ? (
             <p className="flex items-center gap-2 p-6 text-sm text-muted" role="status"><Spinner aria-hidden="true" /> Loading settings…</p>
           ) : applicationsQuery.isError || (editingHostID && detailQuery.isError) ? (
             <Alert className="p-6 text-sm text-danger">Unable to load settings. Close and try again.</Alert>
@@ -223,13 +236,16 @@ export function ProxyHostsPage() {
               busy={busy}
               error={createMutation.error}
               onCancel={closeForms}
-              onSubmit={({ enabled: _enabled, ...input }) => createMutation.mutate(input)}
+              accountEmail={user?.email}
+              onSubmit={({ enabled: _enabled, ...input }, ssl) => createMutation.mutate({ input, ssl })}
             />
           ) : detailQuery.data && (
             <HostForm
               applications={applicationsQuery.data}
               busy={busy}
-              error={updateMutation.error ?? certificateMutation.error}
+              error={updateMutation.error}
+              certificateError={certificateMutation.error}
+              previousRequest={certificateMutation.variables}
               host={detailQuery.data}
               checkedAt={detailQuery.dataUpdatedAt}
               key={`${detailQuery.data.id}-${detailQuery.data.version}`}
@@ -253,7 +269,7 @@ export function ProxyHostsPage() {
               }}
             />
           )}
-          {editingHostID && detailQuery.data && queryClient.getQueryData<User>(['session'])?.platformAdmin && (
+          {editingHostID && detailQuery.data && user?.platformAdmin && (
             <RequestLog key={editingHostID} id={editingHostID} />
           )}
         </HostDialog>
@@ -494,6 +510,9 @@ function HostForm({
   error,
   host,
   checkedAt = 0,
+  accountEmail,
+  previousRequest,
+  certificateError,
   onCancel,
   onCertificate,
   onDelete,
@@ -504,10 +523,13 @@ function HostForm({
   error: Error | null
   host?: ProxyHostDetail
   checkedAt?: number
+  accountEmail?: string
+  previousRequest?: CertificateOptions
+  certificateError?: Error | null
   onCancel: () => void
   onCertificate?: (email: string, redirectHttp: boolean) => void
   onDelete?: () => void
-  onSubmit: (input: HostFormInput) => void
+  onSubmit: (input: HostFormInput, ssl?: CertificateOptions) => void
 }) {
   const disabled = Boolean(busy)
   const writableApps = useMemo(() => applications.filter((application) => application.canWrite), [applications])
@@ -532,9 +554,11 @@ function HostForm({
   const [wafMode, setWafMode] = useState<'off' | 'detect' | 'block'>(host?.waf.mode ?? 'off')
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [hostEdited, setHostEdited] = useState(false)
-  const [certEmail, setCertEmail] = useState(host?.tls.email ?? '')
-  const [redirectHTTP, setRedirectHTTP] = useState(host?.tls.mode === 'automatic' ? host.tls.redirectHttp : true)
+  const [enableSSL, setEnableSSL] = useState(false)
+  const [certEmail, setCertEmail] = useState(previousRequest?.email ?? host?.tls.email ?? accountEmail ?? '')
+  const [redirectHTTP, setRedirectHTTP] = useState(previousRequest?.redirectHttp ?? (host?.tls.mode === 'automatic' ? host.tls.redirectHttp : true))
 
+  const certificateMessage = certificateError instanceof APIError ? certificateError.message : host?.tls.error
   const certificate = host?.certificateInfo
   const certificateProblem = host?.tls.mode === 'automatic' && host.tls.ready && (
     !certificate ? 'unverified' : !certificate.exists ? 'missing' :
@@ -606,7 +630,12 @@ function HostForm({
     if (accessChanged && originalAllow && !allowedCidrs.length) {
       setConfirmation(input)
     } else {
-      onSubmit(input)
+      const ssl = !host && enableSSL && canManageSecurity ? { email: certEmail.trim(), redirectHttp: redirectHTTP } : undefined
+      if (ssl && input.domainAliases.length >= 20) {
+        setLocalError('A certificate can cover up to 20 domains including the primary domain.')
+        return
+      }
+      onSubmit(input, ssl)
     }
   }
 
@@ -629,6 +658,7 @@ function HostForm({
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0 space-y-1">
               <p className="text-sm font-semibold">{host.primaryDomain}</p>
+              {certificateError && <p role="alert" className="text-sm text-danger">Host saved. Certificate request failed.</p>}
               <div className="flex flex-wrap items-center gap-2">
                 <p className="flex items-center gap-2 text-sm font-bold"><Lock className="size-4" /> Public HTTPS (SSL)</p>
                 <Badge tone={certificateProblem || host.tls.status === 'failed' ? 'danger' : host.tls.ready ? 'success' : 'warning'}>
@@ -640,8 +670,8 @@ function HostForm({
               ) : (
                 <>
                   <p className="text-xs text-muted">
-                    {host.tls.error
-                      ? `Last certificate request failed: ${host.tls.error}`
+                    {certificateError || host.tls.error
+                      ? certificateMessage || 'Could not confirm the certificate request.'
                       : certificateProblem
                         ? 'Check the certificate on the gateway before relying on HTTPS.'
                         : host.tls.ready
@@ -674,7 +704,7 @@ function HostForm({
                     type="submit"
                     variant="primary"
                   >
-                    {busy === 'Requesting certificate' ? 'Requesting…' : host.tls.ready ? 'Check renewal' : 'Request certificate'}
+                    {busy === 'Requesting certificate' ? 'Requesting…' : host.tls.ready ? 'Check renewal' : certificateError || host.tls.status === 'failed' ? 'Retry SSL' : 'Request certificate'}
                   </Button>
                 </div>
                 <Label className="flex items-center gap-2 text-xs font-semibold text-muted">
@@ -719,7 +749,30 @@ function HostForm({
               </Field>
             </div>
 
-            {!host && <p className="text-xs text-muted">After saving, choose “Set up HTTPS” to secure this domain.</p>}
+            {!host && canManageSecurity && (
+              <div className="space-y-3">
+                <Label className="flex items-center gap-2 font-semibold">
+                  <Checkbox checked={enableSSL} onCheckedChange={(checked) => setEnableSSL(checked === true)} />
+                  Enable HTTPS (SSL)
+                </Label>
+                {enableSSL && (
+                  <div className="space-y-3 rounded-lg border bg-background/50 p-4">
+                    <p className="text-xs leading-5 text-muted">
+                      Point the domain and aliases to this gateway. Let’s Encrypt needs port 80 open.
+                      The host starts on HTTP while the certificate is issued.
+                    </p>
+                    <Field label="Certificate contact email">
+                      <Input type="email" required autoComplete="email" placeholder="admin@example.com"
+                        value={certEmail} onChange={(event) => setCertEmail(event.target.value)} />
+                    </Field>
+                    <Label className="flex items-center gap-2">
+                      <Checkbox checked={redirectHTTP} onCheckedChange={(checked) => setRedirectHTTP(checked === true)} />
+                      Force HTTPS (redirect HTTP to HTTPS)
+                    </Label>
+                  </div>
+                )}
+              </div>
+            )}
             <div className="border-t pt-4">
               <h3 className="flex items-center gap-2 text-sm font-bold"><Server className="size-4" /> Backend</h3>
               <p className="mt-1 text-xs text-muted">Use HTTP unless your internal service already accepts HTTPS.</p>
@@ -770,7 +823,7 @@ function HostForm({
                 <Field label="Application">
                   <Select
                     value={applicationId}
-                    onValueChange={setSelectedApp}
+                    onValueChange={(value) => { setSelectedApp(value); setEnableSSL(false) }}
                     name="applicationId"
                     required
                   >
@@ -948,7 +1001,7 @@ function HostForm({
             )}
             <Button disabled={disabled} onClick={onCancel} type="button">Cancel</Button>
             <Button disabled={disabled || noWritableApps || Boolean(host && !hostEdited)} type="submit" variant="primary">
-              {busy === 'Saving host' ? 'Saving…' : host ? 'Save changes' : 'Save host'}
+              {busy === 'Saving host' ? 'Saving…' : host ? 'Save changes' : enableSSL && canManageSecurity ? 'Save & request SSL' : 'Save host'}
             </Button>
           </div>
         </div>
@@ -1060,12 +1113,16 @@ function ActionBanner({
   const waiting = pendingDeploymentStatuses.has(deploymentStatus)
   const succeeded = !failed && ['succeeded', 'superseded'].includes(deploymentStatus) && currentHost.configurationStatus === 'active'
   if (succeeded) {
+    const message = !currentHost.enabled ? 'saved as disabled.'
+      : action.ssl === 'skipped' ? 'is active. SSL setup is still needed.'
+      : action.ssl === 'configured' ? 'is active with HTTPS.'
+      : 'is active on NGINX.'
     const offerSSL = currentHost.enabled && currentHost.canWrite && currentHost.tlsMode === 'off'
       && applications?.some((app) => app.id === currentHost.applicationId && app.canManageSecurity)
     return (
       <Alert role="status" className="grid grid-cols-[auto_1fr_auto] items-center gap-3 sm:flex border-emerald-500/30 bg-emerald-500/5 px-4 py-3 text-sm">
         <span className="size-2 rounded-full bg-emerald-500" />
-        <p className="min-w-0 flex-1 wrap-anywhere"><strong>{currentHost.primaryDomain}</strong> {currentHost.enabled ? 'is active on NGINX.' : 'saved as disabled.'}</p>
+        <p className="min-w-0 flex-1 wrap-anywhere"><strong>{currentHost.primaryDomain}</strong> {message}</p>
         {offerSSL && <Button className="col-span-full row-start-2" onClick={() => onEdit(currentHost.id)}><Lock className="size-4" /> Set up HTTPS</Button>}
         {dismiss}
       </Alert>
@@ -1082,6 +1139,7 @@ function ActionBanner({
             : waiting ? 'Host saved, waiting for gateway' : 'Host saved, checking gateway status'}
       </p>
       <p className="mt-1 text-xs leading-5 text-muted">
+        {action.ssl === 'skipped' && 'SSL was not requested. Set up HTTPS after the host is active. '}
         {currentHost.primaryDomain} · {failed
           ? liveDeployment.errorMessage || currentHost.configurationError || 'Check Overview to inspect and retry.'
           : 'NGINX keeps the last valid configuration until the new revision is applied.'}

@@ -1,5 +1,8 @@
-import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
-import { Link, Outlet } from '@tanstack/react-router'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, Outlet, useLocation } from '@tanstack/react-router'
+import { useEffect, useState } from 'react'
+import { WorkspaceContext } from '../lib/workspace'
+import { Select, SelectItem } from './ui/select'
 import { Activity, Boxes, LogOut, Network, ShieldCheck, UsersRound } from 'lucide-react'
 
 import { APIError, getApplications, getCurrentUser, logout } from '../api/client'
@@ -16,20 +19,35 @@ const navigation = [
 ] as const
 
 export function AppShell() {
+  const client = useQueryClient()
+  const accessPage = useLocation({ select: (location) => location.pathname === '/access' })
+  const [selected, setSelected] = useState('')
+  useEffect(() => {
+    function refreshAccess() {
+      void client.invalidateQueries({ queryKey: ['session'] })
+      void client.invalidateQueries({ queryKey: ['applications'] })
+    }
+    window.addEventListener('access-denied', refreshAccess)
+    return () => window.removeEventListener('access-denied', refreshAccess)
+  }, [client])
   const saving = useIsMutating() > 0
   const sessionQuery = useQuery({
     queryKey: ['session'],
     queryFn: getCurrentUser,
     retry: false,
+    refetchInterval: (query) => query.state.status === 'success' ? 30000 : false,
+    refetchOnWindowFocus: true,
   })
   const applications = useQuery({
-    queryKey: ['applications'],
+    queryKey: ['applications', sessionQuery.data?.id, sessionQuery.data?.platformAdmin],
     queryFn: getApplications,
-    enabled: sessionQuery.data?.platformAdmin === false,
+    enabled: sessionQuery.isSuccess,
+    refetchInterval: 30000,
+    refetchOnWindowFocus: true,
   })
   const logoutMutation = useMutation({
     mutationFn: logout,
-    onSuccess: () => window.location.reload(),
+    onSuccess: () => { client.clear(); window.location.reload() },
   })
 
   if (sessionQuery.isPending) {
@@ -42,7 +60,13 @@ export function AppShell() {
     return <div className="grid min-h-screen place-items-center text-sm text-danger">Control plane unavailable.</div>
   }
 
-  const canManageAccess = sessionQuery.data.platformAdmin || applications.data?.some((app) => app.canManageMembers)
+  const user = sessionQuery.data
+  const apps = applications.data ?? []
+  const all = user.platformAdmin && apps.length > 1
+  const workspaceId = apps.some((app) => app.id === selected) ? selected : all ? '' : apps[0]?.id ?? ''
+  const scoped = workspaceId ? apps.filter((app) => app.id === workspaceId) : apps
+  const scopeKey = JSON.stringify([user.id, user.platformAdmin, workspaceId, scoped])
+  const canManageAccess = user.platformAdmin || apps.some((app) => app.canManageMembers)
   const visibleNavigation = navigation.filter((item) => item.to !== '/access' || canManageAccess)
 
   return (
@@ -70,7 +94,16 @@ export function AppShell() {
           {saving && <div className="progress absolute inset-x-0 bottom-0" role="progressbar" aria-label="Saving changes" />}
           <div className="flex min-w-0 items-center gap-2">
             <div className="lg:hidden"><Brand compact /></div>
-            <h1 className="truncate text-sm font-semibold lg:font-mono lg:text-xs lg:text-muted">{window.location.host}</h1>
+            {accessPage || !apps.length ? (
+              <h1 className="truncate text-sm font-semibold">{accessPage ? 'Access' : window.location.host}</h1>
+            ) : apps.length === 1 ? (
+              <span className="truncate text-sm font-semibold">{apps[0].name}</span>
+            ) : (
+              <Select label="Current workspace" className="max-w-60" disabled={saving} value={workspaceId || 'all'} onValueChange={setSelected}>
+                {all && <SelectItem value="all">All Workspaces</SelectItem>}
+                {apps.map((app) => <SelectItem value={app.id} key={app.id}>{app.name}</SelectItem>)}
+              </Select>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <span className="hidden text-xs font-semibold text-muted sm:block">{sessionQuery.data.displayName}</span>
@@ -87,7 +120,15 @@ export function AppShell() {
         </header>
 
         <main className="mx-auto max-w-[1440px] px-4 py-6 pb-24 md:px-8 md:pt-8 lg:pb-8">
-          <Outlet />
+          {applications.isPending ? <p role="status">Loading workspaces…</p>
+            : applications.isError ? <p role="alert">Unable to load workspaces. <Button onClick={() => void applications.refetch()}>Retry</Button></p>
+            : accessPage && canManageAccess ? <Outlet key={JSON.stringify([user.id, user.platformAdmin])} />
+            : !apps.length || accessPage ? <p role="status">No access here. Ask a platform administrator for workspace access.</p>
+            : (
+              <WorkspaceContext.Provider key={scopeKey} value={{ scopeKey, user, applications: scoped, workspaceId, showGateway: user.platformAdmin && (!workspaceId || !all) }}>
+                <Outlet />
+              </WorkspaceContext.Provider>
+            )}
         </main>
 
         <nav

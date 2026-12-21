@@ -67,9 +67,8 @@ func (server Server) health(response http.ResponseWriter, _ *http.Request) {
 
 func (server Server) overview(response http.ResponseWriter, request *http.Request) {
 	auth := request.Context().Value(authContextKey{}).(authContext)
-	overview, err := server.Store.Overview(request.Context(), auth.Session.User.ID)
-	if err != nil {
-		server.internalError(response, request, err)
+	overview, err := server.Store.Overview(request.Context(), auth.Session.User.ID, request.URL.Query().Get("workspaceId"))
+	if server.writeProxyHostError(response, request, err) {
 		return
 	}
 

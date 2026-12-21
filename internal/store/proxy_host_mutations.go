@@ -63,7 +63,10 @@ type DeleteProxyHostResult struct {
 	Config     model.GatewayConfig
 }
 
-func (store *Store) GetProxyHost(ctx context.Context, userID, proxyHostID string) (ProxyHostDetail, error) {
+func (store *Store) GetProxyHost(ctx context.Context, userID, proxyHostID, workspaceID string) (ProxyHostDetail, error) {
+	if workspaceID != "" && !validWorkspaceID(workspaceID) {
+		return ProxyHostDetail{}, validationError(errors.New("invalid workspaceId"))
+	}
 	transaction, err := store.Pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return ProxyHostDetail{}, fmt.Errorf("begin proxy host read: %w", err)
@@ -79,6 +82,9 @@ func (store *Store) GetProxyHost(ctx context.Context, userID, proxyHostID string
 	}
 	if !allowed {
 		return ProxyHostDetail{}, ErrForbidden
+	}
+	if workspaceID != "" && !strings.EqualFold(workspaceID, detail.ApplicationID) {
+		return ProxyHostDetail{}, ErrNotFound
 	}
 	if err := transaction.Commit(ctx); err != nil {
 		return ProxyHostDetail{}, fmt.Errorf("commit proxy host read: %w", err)

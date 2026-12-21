@@ -13,7 +13,8 @@ import {
   XCircle,
 } from 'lucide-react'
 
-import { APIError, createDeployment, getDeployments, getSystemOverview, type Deployment, type FeatureStatus, type User } from '../api/client'
+import { APIError, createDeployment, getDeployments, getSystemOverview, type Deployment, type FeatureStatus } from '../api/client'
+import { useWorkspace } from '../lib/workspace'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
@@ -34,12 +35,12 @@ const fallbackFeatures: FeatureStatus[] = [
 
 export function DashboardPage() {
   const queryClient = useQueryClient()
-  const admin = queryClient.getQueryData<User>(['session'])?.platformAdmin
-  const overviewQuery = useQuery({ queryKey: ['overview'], queryFn: getSystemOverview })
+  const { user, workspaceId, applications, showGateway, scopeKey } = useWorkspace()
+  const overviewQuery = useQuery({ queryKey: ['overview', scopeKey], queryFn: () => getSystemOverview(workspaceId) })
   const deploymentsQuery = useQuery({
-    queryKey: ['deployments'],
+    queryKey: ['deployments', user.id],
     queryFn: getDeployments,
-    enabled: Boolean(admin),
+    enabled: showGateway,
     retry: false,
     refetchInterval: (query) => {
       const status = query.state.data?.[0]?.status
@@ -67,14 +68,14 @@ export function DashboardPage() {
         <div>
           <p className="font-mono text-xs text-muted">{jakartaDate()}</p>
           <h2 className="mt-2 max-w-3xl text-3xl font-semibold tracking-[-0.04em] md:text-5xl">
-            One ingress. Clear control.
+            {workspaceId ? applications[0].name : 'All Workspaces'}
           </h2>
           <p className="mt-3 max-w-2xl text-sm leading-6 text-muted">
             Manage NGINX routes, certificates, and security policy without exposing raw infrastructure controls.
           </p>
         </div>
         <Link className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-accent px-3 text-sm font-semibold text-accent-foreground transition-colors hover:bg-accent/85" to="/proxy-hosts">
-          <Network className="size-4" /> Add proxy host
+          <Network className="size-4" /> View proxy hosts
         </Link>
       </section>
 
@@ -84,9 +85,9 @@ export function DashboardPage() {
         <Metric icon={Ban} label="Blocked today" value={overview.blockedToday} />
       </section>
 
-      <section className={admin ? "grid gap-4 xl:grid-cols-[1.45fr_1fr]" : ""}>
+      <section className={showGateway ? "grid gap-4 xl:grid-cols-[1.45fr_1fr]" : ""}>
         <RuntimeStatus agentStatus={overview.agentStatus} serverOnline={!overviewQuery.isError} />
-        {admin && (
+        {showGateway && (
           <DeploymentPanel
             agentOnline={overview.agentStatus === 'online'}
             canDeploy={canDeploy}

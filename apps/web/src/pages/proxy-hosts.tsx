@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useWorkspace } from '../lib/workspace'
 import { Link } from '@tanstack/react-router'
 import { ChevronDown, Lock, Network, Pencil, Plus, Search, Server, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
@@ -7,7 +8,6 @@ import {
   APIError,
   createProxyHost,
   deleteProxyHost,
-  getApplications,
   getDeployments,
   getHostRequests,
   getProxyHost,
@@ -22,7 +22,6 @@ import {
   type ProxyHostDetail,
   type UpdateProxyHostInput,
   type UpstreamInput,
-  type User,
 } from '../api/client'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -69,12 +68,13 @@ export function ProxyHostsPage() {
   const [lastAction, setLastAction] = useState<LastAction | null>(null)
   const [search, setSearch] = useState('')
   const queryClient = useQueryClient()
-  const user = queryClient.getQueryData<User>(['session'])
-  const applicationsQuery = useQuery({ queryKey: ['applications'], queryFn: getApplications })
+  const { user, applications, workspaceId, showGateway, scopeKey } = useWorkspace()
+  const [creator, setCreator] = useState('all')
+  const hostsKey = ['proxy-hosts', scopeKey]
   const deploymentsQuery = useQuery({
-    queryKey: ['deployments'],
+    queryKey: ['deployments', user.id],
     queryFn: getDeployments,
-    enabled: Boolean(user?.platformAdmin),
+    enabled: showGateway,
     retry: false,
     refetchInterval: (query) => {
       if (query.state.error) {
@@ -96,8 +96,8 @@ export function ProxyHostsPage() {
     },
   })
   const hostsQuery = useQuery({
-    queryKey: ['proxy-hosts'],
-    queryFn: getProxyHosts,
+    queryKey: hostsKey,
+    queryFn: () => getProxyHosts(workspaceId),
     refetchInterval: (query) => {
       if (query.state.data?.some((host) => ['applying', 'retrying'].includes(host.configurationStatus))) {
         return 3000
@@ -107,19 +107,28 @@ export function ProxyHostsPage() {
     },
   })
   const detailQuery = useQuery({
-    queryKey: ['proxy-host', editingHostID],
-    queryFn: () => getProxyHost(editingHostID),
+    queryKey: ['proxy-host', editingHostID, scopeKey],
+    queryFn: () => getProxyHost(editingHostID, workspaceId),
     enabled: editingHostID !== '',
     gcTime: 0,
   })
 
-  function saved(result: CreateProxyHostResult, access?: CreateProxyHostInput['access'], ssl?: 'skipped' | 'configured') {
+  function saved(result: CreateProxyHostResult, access?: CreateProxyHostInput['access'], ssl?: 'skipped' | 'configured', created = false) {
     setCreating(false)
     setEditingHostID('')
     setSearch('')
+    setCreator('all')
     setLastAction({ kind: 'save', result, ssl })
     const host = result.proxyHost
-    queryClient.setQueryData<ProxyHost[]>(['proxy-hosts'], (hosts = []) => mergeSavedHost(hosts, host, access))
+    queryClient.setQueryData<ProxyHost[]>(hostsKey, (hosts = []) => {
+      const previous = hosts.find((item) => item.id === host.id)
+      return mergeSavedHost(hosts, {
+        ...host,
+        createdBy: previous?.createdBy ?? (created ? user.displayName : ''),
+        createdById: previous?.createdById ?? (created ? user.id : ''),
+        lastModifiedBy: user.displayName,
+      }, access)
+    })
     void invalidateGatewayQueries(queryClient)
     window.scrollTo(0, 0)
   }
@@ -143,7 +152,7 @@ export function ProxyHostsPage() {
     mutationFn: ({ input }: { input: CreateProxyHostInput; ssl?: CertificateOptions }) => createProxyHost(input),
     onSuccess: (result, { input, ssl }) => {
       const request = certificateForNewHost(result.proxyHost, result.deployment.status, ssl)
-      saved(result, input.access, ssl && !request ? 'skipped' : undefined)
+      saved(result, input.access, ssl && !request ? 'skipped' : undefined, true)
       if (!request) return
       certificateMutation.mutate(request, {
         // A failed issuance can bump the host version. Reopen with fresh data for a certificate-only retry.
@@ -157,7 +166,7 @@ export function ProxyHostsPage() {
       setDeleteTarget(null)
       setEditingHostID('')
       setLastAction({ kind: 'delete', domain: variables.domain, deployment })
-      queryClient.setQueryData<ProxyHost[]>(['proxy-hosts'], (hosts) => hosts?.filter((host) => host.id !== variables.id))
+      queryClient.setQueryData<ProxyHost[]>(hostsKey, (hosts) => hosts?.filter((host) => host.id !== variables.id))
       void invalidateGatewayQueries(queryClient)
       window.scrollTo(0, 0)
     },
@@ -180,18 +189,21 @@ export function ProxyHostsPage() {
     : deleteMutation.isPending ? 'Deleting host'
     : createMutation.isPending || updateMutation.isPending ? 'Saving host' : ''
 
+  const creators = new Map((hostsQuery.data ?? []).map((host) => [host.createdById || 'unknown', host.createdBy || 'Unknown']))
+  const nameCounts = new Map<string, number>()
+  for (const name of creators.values()) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1)
   const hosts = useMemo(() => {
     const query = search.trim().toLowerCase()
-    const rows = hostsQuery.data ?? []
+    const rows = (hostsQuery.data ?? []).filter((host) => creator === 'all' || (host.createdById || 'unknown') === creator)
     const recent = lastAction?.kind === 'save' ? lastAction.result.proxyHost.id : null
     const ordered = recent ? rows.toSorted((a, b) => Number(b.id === recent) - Number(a.id === recent)) : rows
     if (!query) return ordered
     return ordered.filter((host) =>
-      [host.name, host.primaryDomain, host.upstreamUrl, host.application].some((value) => value.toLowerCase().includes(query)),
+      [host.name, host.primaryDomain, host.upstreamUrl, host.application, host.createdBy ?? ''].some((value) => value.toLowerCase().includes(query)),
     )
-  }, [hostsQuery.data, search, lastAction])
+  }, [hostsQuery.data, search, lastAction, creator])
 
-  const latestDeployment = user?.platformAdmin ? deploymentsQuery.data?.[0] : undefined
+  const latestDeployment = showGateway ? deploymentsQuery.data?.[0] : undefined
   const anyHostShowingIssue = hostsQuery.data?.some((host) => ['failed', 'retrying'].includes(host.configurationStatus)) ?? false
   const showFallbackGatewayBanner = !lastAction && latestDeployment && ['failed', 'retrying'].includes(latestDeployment.status) && !anyHostShowingIssue
 
@@ -202,12 +214,12 @@ export function ProxyHostsPage() {
           <h2 className="text-3xl font-semibold tracking-[-0.04em]">Proxy hosts</h2>
           <p className="mt-1 text-sm text-muted">Route public domains to services on your network.</p>
         </div>
-        <Button disabled={!applicationsQuery.data?.some((app) => app.canPublish)} onClick={() => { resetMutations(); setCreating(true) }} variant="primary">
+        <Button disabled={!applications.some((app) => app.canPublish)} onClick={() => { resetMutations(); setCreating(true) }} variant="primary">
           <Plus className="size-4" /> Add proxy host
         </Button>
       </section>
 
-      {applicationsQuery.data?.some((app) => app.canWrite) && !applicationsQuery.data.some((app) => app.canPublish) && (
+      {applications.some((app) => app.canWrite) && !applications.some((app) => app.canPublish) && (
         <Alert>Publishing is blocked. {user?.platformAdmin ? 'Check Access → Workspaces → Restrictions.' : 'Ask a platform administrator to configure workspace restrictions.'}</Alert>
       )}
 
@@ -216,8 +228,8 @@ export function ProxyHostsPage() {
           action={lastAction}
           onDismiss={() => setLastAction(null)}
           onEdit={(id) => { resetMutations(); setEditingHostID(id) }}
-          applications={applicationsQuery.data}
-          deployments={user?.platformAdmin ? deploymentsQuery.data : undefined}
+          applications={applications}
+          deployments={showGateway ? deploymentsQuery.data : undefined}
           hosts={hostsQuery.data}
         />
       )}
@@ -231,13 +243,13 @@ export function ProxyHostsPage() {
             <p className="flex items-center gap-2 p-6 text-sm" role="status">
               <Spinner aria-hidden="true" /> Host saved. Requesting a Let’s Encrypt certificate…
             </p>
-          ) : applicationsQuery.isPending || (editingHostID && detailQuery.isPending) ? (
+          ) : editingHostID && detailQuery.isPending ? (
             <p className="flex items-center gap-2 p-6 text-sm text-muted" role="status"><Spinner aria-hidden="true" /> Loading settings…</p>
-          ) : applicationsQuery.isError || (editingHostID && detailQuery.isError) ? (
+          ) : editingHostID && detailQuery.isError ? (
             <Alert className="p-6 text-sm text-danger">Unable to load settings. Close and try again.</Alert>
           ) : creating ? (
             <HostForm
-              applications={applicationsQuery.data}
+              applications={applications}
               busy={busy}
               error={createMutation.error}
               onCancel={closeForms}
@@ -246,7 +258,7 @@ export function ProxyHostsPage() {
             />
           ) : detailQuery.data && (
             <HostForm
-              applications={applicationsQuery.data}
+              applications={applications}
               busy={busy}
               error={updateMutation.error}
               certificateError={certificateMutation.error}
@@ -318,7 +330,7 @@ export function ProxyHostsPage() {
       )}
 
       <Card className="overflow-hidden">
-        <div className="flex items-center gap-3 border-b px-5 py-2.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent">
+        <div className="flex flex-wrap items-center gap-3 border-b px-5 py-2.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent">
           <Search className="size-4 text-muted" />
           <Input
             aria-label="Search proxy hosts"
@@ -328,6 +340,14 @@ export function ProxyHostsPage() {
             value={search}
           />
           {search && <Button aria-label="Clear search" className="size-6 px-0" variant="ghost" onClick={() => setSearch('')}><X className="size-4" /></Button>}
+          {user.platformAdmin && (creators.size > 1 || creator !== 'all') && (
+            <Select label="Filter by creator" className="max-sm:order-last sm:w-48" value={creator} onValueChange={setCreator}>
+              <SelectItem value="all">All creators</SelectItem>
+              {Array.from(creators, ([id, name]) => <SelectItem key={id} value={id}>
+                {name}{id !== 'unknown' && (nameCounts.get(name) ?? 0) > 1 ? ' · ' + id.slice(0, 8) : ''}
+              </SelectItem>)}
+            </Select>
+          )}
           {hostsQuery.data && <span className="text-xs text-muted">{hosts.length} {hosts.length === 1 ? 'host' : 'hosts'}</span>}
         </div>
         {hostsQuery.isRefetchError && hostsQuery.data && <Alert className="p-4 text-sm text-danger">Couldn’t refresh hosts. Showing the last known settings. <Button variant="link" onClick={() => void hostsQuery.refetch()}>Retry</Button></Alert>}
@@ -343,8 +363,9 @@ export function ProxyHostsPage() {
             <Table aria-label="Proxy hosts" className="table-fixed max-md:block">
               <TableHeader className="bg-background/60 max-md:sr-only">
                 <TableRow>
-                  <TableHead className="pl-5">Public domain</TableHead>
-                  <TableHead className="w-[28%]">Backend</TableHead>
+                  <TableHead className="pl-5">Public domain / Workspace</TableHead>
+                  <TableHead className="hidden w-[20%] xl:table-cell">Created by / Last modified by</TableHead>
+                  <TableHead className="w-[24%]">Backend</TableHead>
                   <TableHead className="w-36">SSL &amp; rules</TableHead>
                   <TableHead className="w-24">Gateway</TableHead>
                   <TableHead className="w-28"><span className="sr-only">Actions</span></TableHead>
@@ -361,6 +382,15 @@ export function ProxyHostsPage() {
                       <p className="mt-1 text-xs text-muted">
                         {host.name !== host.primaryDomain ? `${host.name} · ` : ''}{host.application}
                       </p>
+                      <details className="mt-1 text-xs text-muted xl:hidden">
+                        <summary className="cursor-pointer">Host details</summary>
+                        <p>Created by {host.createdBy || 'Unknown'}</p>
+                        <p>Last modified by {host.lastModifiedBy || 'Unknown'}</p>
+                      </details>
+                    </TableCell>
+                    <TableCell className="hidden xl:table-cell">
+                      <p>{host.createdBy || 'Unknown'}</p>
+                      <p className="mt-1 text-xs text-muted">{host.lastModifiedBy || 'Unknown'}</p>
                     </TableCell>
                     <TableCell className="max-md:col-span-full">
                       <p className="font-mono text-xs">{host.upstreamUrl}</p>
@@ -396,7 +426,7 @@ export function ProxyHostsPage() {
                               <Pencil className="size-4" />
                             </Button>
                           </Tooltip>
-                          {applicationsQuery.data?.some((app) => app.id === host.applicationId && app.canDelete) && (
+                          {applications.some((app) => app.id === host.applicationId && app.canDelete) && (
                             <Tooltip content="Delete host">
                               <Button
                                 aria-label={`Delete ${host.primaryDomain}`}
@@ -416,10 +446,10 @@ export function ProxyHostsPage() {
               </TableBody>
             </Table>
           </TooltipProvider>
-        ) : search.trim() ? (
+        ) : search.trim() || creator !== 'all' ? (
           <Empty className="text-sm">
             <p>No hosts match your search.</p>
-            <Button onClick={() => setSearch('')}>Clear search</Button>
+            <Button onClick={() => { setSearch(''); setCreator('all') }}>Clear filters</Button>
           </Empty>
         ) : (
           <EmptyHosts />
@@ -464,9 +494,10 @@ function HostDialog({ creating, busy, onCancel, children }: {
 
 function RequestLog({ id }: { id: string }) {
   const [errorsOnly, setErrorsOnly] = useState(false)
+  const { workspaceId, scopeKey } = useWorkspace()
   const log = useQuery({
-    queryKey: ['host-requests', id],
-    queryFn: () => getHostRequests(id),
+    queryKey: ['host-requests', id, scopeKey],
+    queryFn: () => getHostRequests(id, workspaceId),
     enabled: false,
     retry: false,
     gcTime: 0,
@@ -539,7 +570,8 @@ function HostForm({
   const disabled = Boolean(busy)
   const writableApps = useMemo(() => applications.filter((application) => application.canPublish), [applications])
   const [selectedApp, setSelectedApp] = useState('')
-  const applicationId = host?.applicationId ?? (selectedApp || writableApps[0]?.id || '')
+  const { workspaceId } = useWorkspace()
+  const applicationId = host?.applicationId ?? (workspaceId || selectedApp)
   const workspace = applications.find((app) => app.id === applicationId)
   const canManageSecurity = workspace?.canManageSecurity
   const canRequestSSL = canManageSecurity && workspace?.allowSSL
@@ -585,7 +617,7 @@ function HostForm({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (disabled || noWritableApps) return
+    if (disabled || noWritableApps || (!host && !workspace?.canPublish)) return
     const cleanHost = destHost.trim().replace(/^\[|\]$/g, '')
     if (cleanHost.includes(':') && !isIPv6Literal(cleanHost)) {
       setLocalError('Enter a hostname or IP without a port in the destination field; put the port in the Port field.')
@@ -826,9 +858,11 @@ function HostForm({
                   placeholder={primaryDomain.trim() || 'Defaults to primary domain'}
                 />
               </Field>
-              {!host && writableApps.length > 1 ? (
+              {!host && !workspaceId ? (
                 <Field label="Workspace">
                   <Select
+                    label="Destination workspace"
+                    placeholder="Select workspace"
                     value={applicationId}
                     onValueChange={(value) => {
                       setSelectedApp(value)
@@ -1014,7 +1048,7 @@ function HostForm({
               </Button>
             )}
             <Button disabled={disabled} onClick={onCancel} type="button">Cancel</Button>
-            <Button disabled={disabled || noWritableApps || Boolean(host && !hostEdited)} type="submit" variant="primary">
+            <Button disabled={disabled || noWritableApps || !applicationId || Boolean(host && !hostEdited)} type="submit" variant="primary">
               {busy === 'Saving host' ? 'Saving…' : host ? 'Save changes' : enableSSL && canRequestSSL ? 'Save & request SSL' : 'Save host'}
             </Button>
           </div>

@@ -25,6 +25,10 @@ type Application struct {
 }
 
 type ProxyHost struct {
+	CreatedBy           string `json:"createdBy"`
+	CreatedByID         string `json:"createdById"`
+	LastModifiedBy      string `json:"lastModifiedBy"`
+	GeoRestricted       bool   `json:"geoRestricted"`
 	ID                  string `json:"id"`
 	ApplicationID       string `json:"applicationId"`
 	Application         string `json:"application"`
@@ -115,7 +119,10 @@ func (store *Store) ListApplications(ctx context.Context, userID string) ([]Appl
 	return applications, nil
 }
 
-func (store *Store) ListProxyHosts(ctx context.Context, userID string) ([]ProxyHost, error) {
+func (store *Store) ListProxyHosts(ctx context.Context, userID, workspaceID string) ([]ProxyHost, error) {
+	if workspaceID != "" && !validWorkspaceID(workspaceID) {
+		return nil, validationError(errors.New("invalid workspaceId"))
+	}
 	rows, err := store.Pool.Query(ctx, visibleApplications+`
 		SELECT proxy_hosts.id,
 		       proxy_hosts.application_id,
@@ -155,7 +162,11 @@ func (store *Store) ListProxyHosts(ctx context.Context, userID string) ([]ProxyH
 		           AND COALESCE(jsonb_array_length(proxy_hosts.access_policy->'allowedCidrs'), 0) = 0
 		           AND COALESCE(jsonb_array_length(proxy_hosts.access_policy->'deniedCidrs'), 0) = 0
 		       )),
-		       proxy_hosts.version
+		       proxy_hosts.version,
+		       COALESCE(creator.display_name, ''),
+		       COALESCE(creator.id::text, ''),
+		       COALESCE(editor.display_name, ''),
+               COALESCE(proxy_hosts.geo_policy->>'mode', 'off') <> 'off'
 		FROM proxy_hosts
 		JOIN visible applications ON applications.id = proxy_hosts.application_id
 		CROSS JOIN gateway_state
@@ -172,7 +183,22 @@ func (store *Store) ListProxyHosts(ctx context.Context, userID string) ([]ProxyH
 		    ORDER BY backup ASC, position, created_at, id
 		    LIMIT 1
 		) upstreams ON true
-		ORDER BY proxy_hosts.primary_domain`, userID)
+		LEFT JOIN LATERAL (
+		    SELECT u.id, u.display_name
+		    FROM audit_logs l JOIN users u ON u.id = l.actor_user_id
+		    WHERE l.application_id = proxy_hosts.application_id AND l.resource_id = proxy_hosts.id::text
+		      AND l.resource_type = 'proxy_host' AND l.action = 'proxy_host.create'
+		    ORDER BY l.id LIMIT 1
+		) creator ON true
+		LEFT JOIN LATERAL (
+		    SELECT u.display_name
+		    FROM audit_logs l JOIN users u ON u.id = l.actor_user_id
+		    WHERE l.application_id = proxy_hosts.application_id AND l.resource_id = proxy_hosts.id::text
+		      AND l.resource_type = 'proxy_host' AND l.action IN ('proxy_host.create', 'proxy_host.update', 'certificate.request')
+		    ORDER BY l.id DESC LIMIT 1
+		) editor ON true
+		WHERE ($2::text = '' OR proxy_hosts.application_id = NULLIF($2, '')::uuid)
+		ORDER BY proxy_hosts.primary_domain`, userID, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list proxy hosts: %w", err)
 	}
@@ -199,6 +225,7 @@ func (store *Store) ListProxyHosts(ctx context.Context, userID string) ([]ProxyH
 			&host.ConfigurationError,
 			&host.CanWrite,
 			&host.Version,
+			&host.CreatedBy, &host.CreatedByID, &host.LastModifiedBy, &host.GeoRestricted,
 		); err != nil {
 			return nil, fmt.Errorf("scan proxy host: %w", err)
 		}
@@ -430,13 +457,17 @@ type Overview struct {
 	BlockedToday int `json:"blockedToday"`
 }
 
-func (store *Store) Overview(ctx context.Context, userID string) (Overview, error) {
+func (store *Store) Overview(ctx context.Context, userID, workspaceID string) (Overview, error) {
+	if workspaceID != "" && !validWorkspaceID(workspaceID) {
+		return Overview{}, validationError(errors.New("invalid workspaceId"))
+	}
 	var overview Overview
 	err := store.Pool.QueryRow(ctx, visibleApplications+`
 		SELECT COUNT(*),
 		       COUNT(*) FILTER (WHERE COALESCE(proxy_hosts.tls_policy->>'mode', 'off') <> 'off')
 		FROM proxy_hosts
-		JOIN visible ON visible.id = proxy_hosts.application_id`, userID).Scan(&overview.ProxyHosts, &overview.Certificates)
+		JOIN visible ON visible.id = proxy_hosts.application_id
+		WHERE ($2::text = '' OR proxy_hosts.application_id = NULLIF($2, '')::uuid)`, userID, workspaceID).Scan(&overview.ProxyHosts, &overview.Certificates)
 	if err != nil {
 		return Overview{}, fmt.Errorf("read overview: %w", err)
 	}

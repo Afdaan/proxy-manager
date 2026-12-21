@@ -10,7 +10,7 @@ export function LoginPage() {
   const queryClient = useQueryClient()
   const loginMutation = useMutation({
     mutationFn: ({ email, password }: { email: string; password: string }) => login(email, password),
-    onSuccess: (user) => queryClient.setQueryData(['session'], user),
+    onSuccess: () => { queryClient.clear(); window.location.reload() },
   })
 
   function submit(event: FormEvent<HTMLFormElement>) {

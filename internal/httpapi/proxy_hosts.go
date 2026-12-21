@@ -66,9 +66,8 @@ func (server Server) applications(response http.ResponseWriter, request *http.Re
 
 func (server Server) proxyHosts(response http.ResponseWriter, request *http.Request) {
 	auth := request.Context().Value(authContextKey{}).(authContext)
-	hosts, err := server.Store.ListProxyHosts(request.Context(), auth.Session.User.ID)
-	if err != nil {
-		server.internalError(response, request, err)
+	hosts, err := server.Store.ListProxyHosts(request.Context(), auth.Session.User.ID, request.URL.Query().Get("workspaceId"))
+	if server.writeProxyHostError(response, request, err) {
 		return
 	}
 	writeJSON(response, http.StatusOK, map[string]any{"proxyHosts": hosts})
@@ -76,7 +75,7 @@ func (server Server) proxyHosts(response http.ResponseWriter, request *http.Requ
 
 func (server Server) proxyHost(response http.ResponseWriter, request *http.Request) {
 	auth := request.Context().Value(authContextKey{}).(authContext)
-	host, err := server.Store.GetProxyHost(request.Context(), auth.Session.User.ID, strings.TrimSpace(request.PathValue("proxyHostID")))
+	host, err := server.Store.GetProxyHost(request.Context(), auth.Session.User.ID, strings.TrimSpace(request.PathValue("proxyHostID")), request.URL.Query().Get("workspaceId"))
 	if server.writeProxyHostError(response, request, err) {
 		return
 	}
@@ -360,7 +359,7 @@ func (server Server) proxyRequests(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "permission_denied", "platform administrator permission required")
 		return
 	}
-	host, err := server.Store.GetProxyHost(r.Context(), auth.Session.User.ID, r.PathValue("proxyHostID"))
+	host, err := server.Store.GetProxyHost(r.Context(), auth.Session.User.ID, r.PathValue("proxyHostID"), r.URL.Query().Get("workspaceId"))
 	if server.writeProxyHostError(w, r, err) {
 		return
 	}

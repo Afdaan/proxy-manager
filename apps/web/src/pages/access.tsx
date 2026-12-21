@@ -39,7 +39,7 @@ export function AccessPage() {
       </header>
       {admin && !showWorkspaces
         ? <UserDirectory sessionUserID={sessionQuery.data.id} />
-        : <WorkspacePanel admin={admin} />}
+        : <WorkspacePanel userId={sessionQuery.data.id} admin={admin} />}
     </div>
   )
 }

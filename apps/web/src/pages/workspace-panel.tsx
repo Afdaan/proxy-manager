@@ -14,9 +14,9 @@ import { Label } from '../components/ui/label'
 import { Select, SelectItem } from '../components/ui/select'
 import { ProtectedNetworksEditor, WorkspacePolicyEditor } from './workspace-policy-editor'
 
-export function WorkspacePanel({ admin }: { admin: boolean }) {
+export function WorkspacePanel({ admin, userId }: { admin: boolean; userId: string }) {
   const client = useQueryClient()
-  const apps = useQuery({ queryKey: ['applications'], queryFn: getApplications })
+  const apps = useQuery({ queryKey: ['applications', userId, admin], queryFn: getApplications })
   const [selected, setSelected] = useState('')
   const [mode, setMode] = useState<'create' | 'rename' | 'policy' | 'networks' | null>(null)
   const workspaces = apps.data?.filter((app) => admin || app.canManageMembers) ?? []

@@ -1,6 +1,6 @@
 # Workspace dan akses multi-user
 
-**Status 2/5 fase selesai lokal · 21 Desember 2026**
+**Status 3/5 fase selesai lokal · 21 Desember 2026**
 
 Tujuan awalnya sederhana. Dua guru bisa mengelola host sekolah bersama. Teman yang hanya punya akses ke proyek pribadi tidak bisa melihat atau mengubah host sekolah. Platform Admin bisa melihat semua host, pembuatnya, dan status konfigurasi dari satu halaman.
 
@@ -8,7 +8,7 @@ Tujuan awalnya sederhana. Dua guru bisa mengelola host sekolah bersama. Teman ya
 |---|---|---|
 | 1 | Buat workspace dan pasang role per anggota | Lulus tes lokal |
 | 2 | Batasi jaringan dan domain yang boleh dipublikasikan | Lulus tes lokal |
-| 3 | Pindah workspace, lihat seluruh host dan siapa yang mengubahnya | Belum mulai |
+| 3 | Pindah workspace, lihat seluruh host dan siapa yang mengubahnya | Lulus tes lokal |
 | 4 | Uji reconcile lintas workspace dan pemulihan saat gagal | Belum mulai |
 | 5 | Migrasi dan uji terbatas di homelab | Belum mulai |
 
@@ -58,11 +58,11 @@ Platform Admin punya seluruh kemampuan di atas dan mengatur batas workspace. Pis
 
 ## Fase 3 — Tampilan admin dan anggota
 
-- [ ] Pakai satu pemilih workspace untuk Overview, Proxy Hosts, dan Security. Nol membership menampilkan pesan akses kosong. Satu workspace langsung terbuka. Beberapa workspace menampilkan pemilih. Hanya admin mendapat All Workspaces.
-- [ ] Di All Workspaces, wajib pilih workspace tujuan saat membuat host. Pertahankan alur satu kali Save dengan SSL opsional. Sesuaikan pilihan dengan izin dan batas workspace.
-- [ ] Tampilkan Workspace, Created by, Last modified by, dan status. Tambahkan filter workspace dan pembuat pada daftar admin. Di HP, pindahkan metadata sekunder ke detail.
-- [ ] Rekam aktor saat mutasi. Untuk host lama gunakan event audit yang cocok dengan ID host. Tampilkan “Tidak diketahui” jika bukti tidak tersedia. Pisahkan aktivitas sistem otomatis dari tindakan user.
-- [ ] Pisahkan cache berdasarkan sesi dan workspace. Tutup editor lama saat pindah konteks. Bersihkan data saat logout atau akses dicabut.
+- [x] Pakai satu pemilih workspace untuk Overview, Proxy Hosts, dan Security. Nol membership menampilkan pesan akses kosong. Satu workspace langsung terbuka. Beberapa workspace menampilkan pemilih. Hanya admin mendapat All Workspaces.
+- [x] Di All Workspaces, wajib pilih workspace tujuan saat membuat host. Pertahankan alur satu kali Save dengan SSL opsional. Sesuaikan pilihan dengan izin dan batas workspace.
+- [x] Tampilkan Workspace, Created by, Last modified by, dan status. Tambahkan filter workspace dan pembuat pada daftar admin. Di HP, pindahkan metadata sekunder ke detail.
+- [x] Rekam aktor saat mutasi. Untuk host lama gunakan event audit yang cocok dengan ID host. Tampilkan “Tidak diketahui” jika bukti tidak tersedia. Pisahkan aktivitas sistem otomatis dari tindakan user.
+- [x] Pisahkan cache berdasarkan sesi dan workspace. Tutup editor lama saat pindah konteks. Bersihkan data saat logout atau akses dicabut.
 
 **Lulus jika** admin bisa mencari host buatan Pak Budi di semua workspace. Pak Andi bisa mengedit sesuai role. Pembuat tidak berubah setelah diedit orang lain. Filter, jumlah host, detail dan cache tidak membocorkan workspace lain.
 

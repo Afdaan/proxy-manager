@@ -4,17 +4,18 @@ import type { ComponentProps } from 'react'
 
 import { cn } from '../../lib/utils'
 
-export function Select({ children, className, ...props }: ComponentProps<typeof SelectPrimitive.Root> & { className?: string }) {
+export function Select({ children, className, placeholder, label, ...props }: ComponentProps<typeof SelectPrimitive.Root> & { className?: string; placeholder?: string; label?: string }) {
   return (
     <SelectPrimitive.Root {...props}>
       <SelectPrimitive.Trigger
+        aria-label={label}
         data-slot="select-trigger"
         className={cn(
           'flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-md border px-3 text-sm font-normal shadow-xs outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25 disabled:opacity-50 dark:bg-background/60 [&>span]:truncate',
           className,
         )}
       >
-        <SelectPrimitive.Value />
+        <SelectPrimitive.Value placeholder={placeholder} />
         <SelectPrimitive.Icon asChild><ChevronDown className="size-4 shrink-0 text-muted" /></SelectPrimitive.Icon>
       </SelectPrimitive.Trigger>
       <SelectPrimitive.Portal>

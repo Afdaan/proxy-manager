@@ -78,6 +78,10 @@ export interface Application {
 }
 
 export interface ProxyHost {
+  geoRestricted?: boolean
+  createdBy?: string
+  createdById?: string
+  lastModifiedBy?: string
   id: string
   applicationId: string
   application: string
@@ -208,8 +212,12 @@ export async function getCurrentUser(): Promise<User> {
   return result.user
 }
 
-export function getSystemOverview(): Promise<SystemOverview> {
-  return request<SystemOverview>('/api/v1/overview')
+function workspaceQuery(id: string) {
+  return id ? '?workspaceId=' + encodeURIComponent(id) : ''
+}
+
+export function getSystemOverview(workspaceId: string): Promise<SystemOverview> {
+  return request<SystemOverview>('/api/v1/overview' + workspaceQuery(workspaceId))
 }
 
 export async function getApplications(): Promise<Application[]> {
@@ -217,8 +225,8 @@ export async function getApplications(): Promise<Application[]> {
   return result.applications
 }
 
-export async function getProxyHosts(): Promise<ProxyHost[]> {
-  const result = await request<{ proxyHosts: ProxyHost[] }>('/api/v1/proxy-hosts')
+export async function getProxyHosts(workspaceId: string): Promise<ProxyHost[]> {
+  const result = await request<{ proxyHosts: ProxyHost[] }>('/api/v1/proxy-hosts' + workspaceQuery(workspaceId))
   return result.proxyHosts
 }
 
@@ -229,15 +237,15 @@ export function createProxyHost(input: CreateProxyHostInput): Promise<CreateProx
   })
 }
 
-export function getHostRequests(id: string) {
+export function getHostRequests(id: string, workspaceId: string) {
   return request<{
     enabled: boolean
     entries?: Array<{ time: string; host: string; method: string; status: number; seconds: number }>
-  }>(`/api/v1/proxy-hosts/${encodeURIComponent(id)}/requests`)
+  }>(`/api/v1/proxy-hosts/${encodeURIComponent(id)}/requests` + workspaceQuery(workspaceId))
 }
 
-export async function getProxyHost(proxyHostId: string): Promise<ProxyHostDetail> {
-  const result = await request<{ proxyHost: ProxyHostDetail; certificateInfo?: CertificateInfo }>(`/api/v1/proxy-hosts/${encodeURIComponent(proxyHostId)}`)
+export async function getProxyHost(proxyHostId: string, workspaceId: string): Promise<ProxyHostDetail> {
+  const result = await request<{ proxyHost: ProxyHostDetail; certificateInfo?: CertificateInfo }>(`/api/v1/proxy-hosts/${encodeURIComponent(proxyHostId)}` + workspaceQuery(workspaceId))
   return { ...result.proxyHost, certificateInfo: result.certificateInfo }
 }
 
@@ -361,6 +369,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   const response = await fetch(path, { ...init, headers })
   if (!response.ok) {
+    if ((response.status === 401 || response.status === 403) && !path.startsWith('/api/v1/auth/') && path !== '/api/v1/applications') {
+      window.dispatchEvent(new Event('access-denied'))
+    }
     const error = (await response.json().catch(() => null)) as { code?: string; error?: string } | null
     throw new APIError(error?.error ?? `Request failed with ${response.status}`, response.status, error?.code)
   }

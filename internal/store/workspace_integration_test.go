@@ -41,8 +41,8 @@ func TestWorkspaceIsolation(t *testing.T) {
 	const admin = "00000000-0000-4000-8000-000000000011"
 	const owner = "00000000-0000-4000-8000-000000000012"
 	const member = "00000000-0000-4000-8000-000000000013"
-	for _, v := range []string{admin, owner, member} {
-		_, err = pool.Exec(ctx, "INSERT INTO users(id,email,display_name,password_hash) VALUES($1,$2,'Test','unused')", v, v+"@example.org")
+	for v, name := range map[string]string{admin: "Admin", owner: "Owner", member: "Member"} {
+		_, err = pool.Exec(ctx, "INSERT INTO users(id,email,display_name,password_hash) VALUES($1,$2,$3,'unused')", v, v+"@example.org", name)
 		check(err)
 	}
 	_, err = pool.Exec(ctx, "INSERT INTO user_platform_roles VALUES($1,$2)", admin, platformAdminRoleID)
@@ -177,15 +177,28 @@ func TestWorkspaceIsolation(t *testing.T) {
 	}
 	other, err := s.CreateProxyHost(ctx, admin, params)
 	check(err)
-	if _, err = s.GetProxyHost(ctx, member, other.ProxyHost.ID); !errors.Is(err, ErrForbidden) {
+	if _, err = s.GetProxyHost(ctx, member, other.ProxyHost.ID, b); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("cross-workspace detail: %v", err)
 	}
-	hosts, err := s.ListProxyHosts(ctx, member)
+	hosts, err := s.ListProxyHosts(ctx, member, "")
 	check(err)
 	if len(hosts) != 1 || !hosts[0].CanWrite {
 		t.Fatalf("operator hosts: %+v", hosts)
 	}
-	all, err := s.ListProxyHosts(ctx, admin)
+	if hosts[0].CreatedBy != "Member" || hosts[0].CreatedByID != member || hosts[0].LastModifiedBy != "Member" {
+		t.Fatalf("host authors: %+v", hosts[0])
+	}
+	hidden, err := s.ListProxyHosts(ctx, member, b)
+	check(err)
+	overview, err := s.Overview(ctx, member, b)
+	check(err)
+	if len(hidden) != 0 || overview.ProxyHosts != 0 {
+		t.Fatal("filter bypassed membership")
+	}
+	if _, err = s.ListProxyHosts(ctx, admin, "invalid"); !errors.Is(err, ErrValidation) {
+		t.Fatalf("invalid filter: %v", err)
+	}
+	all, err := s.ListProxyHosts(ctx, admin, "")
 	check(err)
 	if len(all) != 2 {
 		t.Fatalf("admin hosts: %+v", all)
@@ -213,7 +226,38 @@ func TestWorkspaceIsolation(t *testing.T) {
 	const viewer = "00000000-0000-4000-8000-000000000104"
 	adminChange := WorkspaceChange{ID: b, ActorID: admin, RequestID: "test"}
 	check(s.SetWorkspaceMember(ctx, adminChange, email, viewer, 0))
-	mixed, err := s.ListProxyHosts(ctx, member)
+	if _, err = s.GetProxyHost(ctx, member, h.ID, b); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("mismatched detail workspace: %v", err)
+	}
+	_, err = s.GetProxyHost(ctx, member, other.ProxyHost.ID, b)
+	check(err)
+	overview, err = s.Overview(ctx, member, a)
+	check(err)
+	if overview.ProxyHosts != 2 {
+		t.Fatalf("scoped overview: %+v", overview)
+	}
+	edited, err := s.UpdateProxyHost(ctx, owner, UpdateProxyHostParams{
+		ID: h.ID, Version: h.Version, PrimaryDomain: h.PrimaryDomain, Enabled: true,
+		Name: "Edited by owner", SecurityHeaders: true, Upstreams: params.Upstreams,
+	})
+	check(err)
+	cert.Version = edited.ProxyHost.Version
+	_, err = pool.Exec(ctx, `
+    INSERT INTO audit_logs(actor_user_id, application_id, action, resource_type, resource_id, request_id)
+    VALUES ($1,$2,'certificate.activate','proxy_host',$3,'test'),
+           ($1,$4,'proxy_host.update','proxy_host',$3,'test')`, admin, a, h.ID, b)
+	check(err)
+	scoped, err := s.ListProxyHosts(ctx, member, a)
+	check(err)
+	if len(scoped) != 2 {
+		t.Fatalf("wrong scoped hosts: %+v", scoped)
+	}
+	for _, entry := range scoped {
+		if entry.ApplicationID != a || (entry.ID == h.ID && (entry.CreatedByID != member || entry.CreatedBy != "Member" || entry.LastModifiedBy != "Owner")) {
+			t.Fatalf("scoped authors: %+v", entry)
+		}
+	}
+	mixed, err := s.ListProxyHosts(ctx, member, "")
 	check(err)
 	if len(mixed) != 3 {
 		t.Fatalf("wrong host count: %d", len(mixed))
@@ -225,7 +269,7 @@ func TestWorkspaceIsolation(t *testing.T) {
 	}
 	check(s.SetWorkspaceMember(ctx, adminChange, email, "", 3))
 	check(s.SetWorkspaceMember(ctx, change, email, viewer, 4))
-	hosts, err = s.ListProxyHosts(ctx, member)
+	hosts, err = s.ListProxyHosts(ctx, member, "")
 	check(err)
 	if len(hosts) != 2 || hosts[0].CanWrite || hosts[1].CanWrite {
 		t.Fatalf("viewer hosts: %+v", hosts)
@@ -235,7 +279,7 @@ func TestWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("viewer create: %v", err)
 	}
 	check(s.SetWorkspaceMember(ctx, change, email, "", 5))
-	if _, err = s.GetProxyHost(ctx, member, h.ID); !errors.Is(err, ErrForbidden) {
+	if _, err = s.GetProxyHost(ctx, member, h.ID, ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("revoked membership: %v", err)
 	}
 

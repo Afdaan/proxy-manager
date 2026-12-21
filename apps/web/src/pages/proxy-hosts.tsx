@@ -64,6 +64,7 @@ type LastAction =
 
 export function ProxyHostsPage() {
   const [creating, setCreating] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<ProxyHost | ProxyHostDetail | null>(null)
   const [editingHostID, setEditingHostID] = useState('')
   const [lastAction, setLastAction] = useState<LastAction | null>(null)
   const [search, setSearch] = useState('')
@@ -143,6 +144,7 @@ export function ProxyHostsPage() {
   const deleteMutation = useMutation({
     mutationFn: ({ id, version }: { id: string; version: number; domain: string }) => deleteProxyHost(id, version),
     onSuccess: (deployment, variables) => {
+      setDeleteTarget(null)
       setEditingHostID('')
       setLastAction({ kind: 'delete', domain: variables.domain, deployment })
       queryClient.setQueryData<ProxyHost[]>(['proxy-hosts'], (hosts) => hosts?.filter((host) => host.id !== variables.id))
@@ -227,7 +229,7 @@ export function ProxyHostsPage() {
             <HostForm
               applications={applicationsQuery.data}
               busy={busy}
-              error={updateMutation.error ?? deleteMutation.error ?? certificateMutation.error}
+              error={updateMutation.error ?? certificateMutation.error}
               host={detailQuery.data}
               checkedAt={detailQuery.dataUpdatedAt}
               key={`${detailQuery.data.id}-${detailQuery.data.version}`}
@@ -241,14 +243,7 @@ export function ProxyHostsPage() {
                   redirectHttp,
                 })
               }}
-              onDelete={() => {
-                resetMutations()
-                deleteMutation.mutate({
-                  id: detailQuery.data.id,
-                  version: detailQuery.data.version,
-                  domain: detailQuery.data.primaryDomain,
-                })
-              }}
+              onDelete={() => setDeleteTarget(detailQuery.data)}
               onSubmit={({ applicationId: _applicationId, ...input }) => {
                 resetMutations()
                 updateMutation.mutate({
@@ -262,6 +257,43 @@ export function ProxyHostsPage() {
             <RequestLog key={editingHostID} id={editingHostID} />
           )}
         </HostDialog>
+      )}
+
+      {deleteTarget && (
+        <AlertDialog open onOpenChange={(open) => {
+          if (!open && !deleteMutation.isPending) {
+            deleteMutation.reset()
+            setDeleteTarget(null)
+          }
+        }}>
+          <AlertDialogContent>
+            <AlertDialogTitle className="text-lg font-semibold tracking-tight">Delete proxy host?</AlertDialogTitle>
+            <AlertDialogDescription className="text-sm leading-6 text-muted wrap-anywhere">
+              NGINX will stop routing traffic for <strong className="text-foreground">{deleteTarget.primaryDomain}</strong> and any aliases
+              once the new configuration is applied. The backend service will keep running.
+            </AlertDialogDescription>
+            {deleteMutation.error && (
+              <Alert className="text-danger">
+                {deleteMutation.error instanceof APIError ? deleteMutation.error.message : 'Could not confirm deletion. Refresh the host list before retrying.'}
+              </Alert>
+            )}
+            <div className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <AlertDialogCancel asChild><Button disabled={deleteMutation.isPending}>Cancel</Button></AlertDialogCancel>
+              <Button
+                variant="destructive"
+                disabled={deleteMutation.isPending}
+                onClick={() => deleteMutation.mutate({
+                  id: deleteTarget.id,
+                  version: deleteTarget.version,
+                  domain: deleteTarget.primaryDomain,
+                })}
+              >
+                {deleteMutation.isPending ? <Spinner aria-hidden="true" /> : <Trash2 className="size-4" />}
+                {deleteMutation.isPending ? 'Deleting…' : 'Delete host'}
+              </Button>
+            </div>
+          </AlertDialogContent>
+        </AlertDialog>
       )}
 
       <Card className="overflow-hidden">
@@ -294,7 +326,7 @@ export function ProxyHostsPage() {
                   <TableHead className="w-[28%]">Backend</TableHead>
                   <TableHead className="w-36">SSL &amp; rules</TableHead>
                   <TableHead className="w-24">Gateway</TableHead>
-                  <TableHead className="w-16"><span className="sr-only">Actions</span></TableHead>
+                  <TableHead className="w-28"><span className="sr-only">Actions</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody className="max-md:block">
@@ -332,16 +364,30 @@ export function ProxyHostsPage() {
                     <TableCell className="max-md:text-right"><ConfigurationBadge host={host} /></TableCell>
                     <TableCell className="text-right max-md:col-start-2 max-md:row-start-1 md:pr-5">
                       {host.canWrite && (
-                        <Tooltip content="Edit host">
-                          <Button
-                            aria-label={`Edit ${host.primaryDomain}`}
-                            className="size-9 px-0"
-                            onClick={() => { resetMutations(); setEditingHostID(host.id) }}
-                            variant="ghost"
-                          >
-                            <Pencil className="size-4" />
-                          </Button>
-                        </Tooltip>
+                        <div className="flex justify-end gap-1">
+                          <Tooltip content="Edit host">
+                            <Button
+                              aria-label={`Edit ${host.primaryDomain}`}
+                              className="size-9 px-0"
+                              onClick={() => { resetMutations(); setEditingHostID(host.id) }}
+                              variant="ghost"
+                            >
+                              <Pencil className="size-4" />
+                            </Button>
+                          </Tooltip>
+                          {(!host.accessRestricted || applicationsQuery.data?.some((app) => app.id === host.applicationId && app.canManageSecurity)) && (
+                            <Tooltip content="Delete host">
+                              <Button
+                                aria-label={`Delete ${host.primaryDomain}`}
+                                className="size-9 px-0 text-danger hover:bg-danger/10 hover:text-danger"
+                                onClick={() => setDeleteTarget(host)}
+                                variant="ghost"
+                              >
+                                <Trash2 className="size-4" />
+                              </Button>
+                            </Tooltip>
+                          )}
+                        </div>
                       )}
                     </TableCell>
                   </TableRow>
@@ -479,7 +525,7 @@ function HostForm({
   const [scheme, setScheme] = useState<'http' | 'https'>(initialDestination.scheme)
   const [destHost, setDestHost] = useState(initialDestination.host)
   const [destPort, setDestPort] = useState(initialDestination.port)
-  const [confirmation, setConfirmation] = useState<'delete' | HostFormInput | null>(null)
+  const [confirmation, setConfirmation] = useState<HostFormInput | null>(null)
   const [localError, setLocalError] = useState('')
   const [backends, setBackends] = useState<UpstreamInput[]>(host?.upstreams.length ? host.upstreams : [defaultBackend()])
   const [rateLimitEnabled, setRateLimitEnabled] = useState(host?.rateLimit.enabled ?? false)
@@ -568,7 +614,6 @@ function HostForm({
     setBackends((current) => current.map((backend, backendIndex) => backendIndex === index ? { ...backend, ...patch } : backend))
   }
 
-  const deleting = confirmation === 'delete'
   const noWritableApps = !host && writableApps.length === 0
 
   return (
@@ -897,7 +942,7 @@ function HostForm({
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
             {host && (
-              <Button disabled={disabled || (!canManageSecurity && Boolean(originalAllow || originalDeny))} className="px-1 text-danger sm:px-3" variant="ghost" onClick={() => setConfirmation('delete')} type="button">
+              <Button disabled={disabled || (!canManageSecurity && Boolean(originalAllow || originalDeny))} className="px-1 text-danger sm:px-3" variant="ghost" onClick={onDelete} type="button">
                 {busy === 'Deleting host' ? 'Deleting…' : 'Delete'}
               </Button>
             )}
@@ -913,15 +958,10 @@ function HostForm({
         <AlertDialog open onOpenChange={(open) => { if (!open) setConfirmation(null) }}>
           <AlertDialogContent>
             <AlertDialogTitle className="text-lg font-semibold tracking-tight">
-              {deleting ? 'Delete proxy host?' : 'Remove IP allowlist?'}
+              Remove IP allowlist?
             </AlertDialogTitle>
             <AlertDialogDescription className="text-sm leading-6 text-muted wrap-anywhere">
-              {deleting ? (
-                <>NGINX will stop routing traffic for <strong className="text-foreground">{host.primaryDomain}</strong>
-                  {host.domainAliases?.length ? ' and its aliases' : ''} once the new configuration is applied. The backend service will keep running.</>
-              ) : (
-                <>Saving these changes will allow all IP addresses except those on the deny list to access <strong className="text-foreground">{confirmation.primaryDomain}</strong>.</>
-              )}
+              Saving these changes will allow all IP addresses except those on the deny list to access <strong className="text-foreground">{confirmation.primaryDomain}</strong>.
             </AlertDialogDescription>
             <div className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <AlertDialogCancel asChild><Button type="button">Cancel</Button></AlertDialogCancel>
@@ -929,11 +969,10 @@ function HostForm({
                 <Button
                   variant="destructive"
                   disabled={disabled}
-                  onClick={() => deleting ? onDelete?.() : onSubmit(confirmation)}
+                  onClick={() => onSubmit(confirmation)}
                   type="button"
                 >
-                  {deleting && <Trash2 className="size-4" />}
-                  {deleting ? 'Delete host' : 'Remove allowlist and save'}
+                  Remove allowlist and save
                 </Button>
               </AlertDialogAction>
             </div>

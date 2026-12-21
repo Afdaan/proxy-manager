@@ -155,6 +155,11 @@ func (store *Store) UpdateProxyHost(ctx context.Context, userID string, params U
 	if err := site.Validate(); err != nil {
 		return CreateProxyHostResult{}, validationError(err)
 	}
+	if site.Enabled || !current.Enabled || current.PrimaryDomain != site.Domains[0] || !slices.Equal(current.DomainAliases, site.Domains[1:]) || !slices.Equal(current.Upstreams, site.Upstreams) {
+		if err := store.checkWorkspaceSite(ctx, transaction, userID, current.ApplicationID, site); err != nil {
+			return CreateProxyHostResult{}, err
+		}
+	}
 	if current.TLS.Mode == "automatic" && current.TLS.Ready && automaticTLSDomainsChanged(current.PrimaryDomain, current.DomainAliases, site.Domains) {
 		return CreateProxyHostResult{}, validationError(errors.New("domains cannot be changed while automatic TLS is active"))
 	}

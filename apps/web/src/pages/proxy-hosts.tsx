@@ -202,10 +202,14 @@ export function ProxyHostsPage() {
           <h2 className="text-3xl font-semibold tracking-[-0.04em]">Proxy hosts</h2>
           <p className="mt-1 text-sm text-muted">Route public domains to services on your network.</p>
         </div>
-        <Button disabled={!applicationsQuery.data?.some((app) => app.canWrite)} onClick={() => { resetMutations(); setCreating(true) }} variant="primary">
+        <Button disabled={!applicationsQuery.data?.some((app) => app.canPublish)} onClick={() => { resetMutations(); setCreating(true) }} variant="primary">
           <Plus className="size-4" /> Add proxy host
         </Button>
       </section>
+
+      {applicationsQuery.data?.some((app) => app.canWrite) && !applicationsQuery.data.some((app) => app.canPublish) && (
+        <Alert>Publishing is blocked. {user?.platformAdmin ? 'Check protected networks and Access → Workspaces → Restrictions.' : 'Ask a platform administrator to configure workspace restrictions.'}</Alert>
+      )}
 
       {lastAction && (
         <ActionBanner
@@ -533,11 +537,12 @@ function HostForm({
   onSubmit: (input: HostFormInput, ssl?: CertificateOptions) => void
 }) {
   const disabled = Boolean(busy)
-  const writableApps = useMemo(() => applications.filter((application) => application.canWrite), [applications])
+  const writableApps = useMemo(() => applications.filter((application) => application.canPublish), [applications])
   const [selectedApp, setSelectedApp] = useState('')
   const applicationId = host?.applicationId ?? (selectedApp || writableApps[0]?.id || '')
   const workspace = applications.find((app) => app.id === applicationId)
   const canManageSecurity = workspace?.canManageSecurity
+  const canRequestSSL = canManageSecurity && workspace?.allowSSL
   const originalAllow = host?.access.allowedCidrs?.join('\n') ?? ''
   const originalDeny = host?.access.deniedCidrs?.join('\n') ?? ''
   const [allow, setAllow] = useState(originalAllow)
@@ -632,7 +637,7 @@ function HostForm({
     if (accessChanged && originalAllow && !allowedCidrs.length) {
       setConfirmation(input)
     } else {
-      const ssl = !host && enableSSL && canManageSecurity ? { email: certEmail.trim(), redirectHttp: redirectHTTP } : undefined
+      const ssl = !host && enableSSL && canRequestSSL ? { email: certEmail.trim(), redirectHttp: redirectHTTP } : undefined
       if (ssl && input.domainAliases.length >= 20) {
         setLocalError('A certificate can cover up to 20 domains including the primary domain.')
         return
@@ -654,7 +659,7 @@ function HostForm({
           className="border-b bg-background/50 p-5 wrap-anywhere"
           onSubmit={(event) => {
             event.preventDefault()
-            if (!disabled && !hostEdited && certEmail.trim() && host.enabled) onCertificate?.(certEmail.trim(), redirectHTTP)
+            if (canRequestSSL && !disabled && !hostEdited && certEmail.trim() && host.enabled) onCertificate?.(certEmail.trim(), redirectHTTP)
           }}
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -678,7 +683,7 @@ function HostForm({
                         ? 'Check the certificate on the gateway before relying on HTTPS.'
                         : host.tls.ready
                           ? `HTTPS configured on port 443${host.tls.redirectHttp ? ' with HTTP to HTTPS redirect' : ' (HTTP redirect off)'}.`
-                          : 'Issue a Let’s Encrypt certificate after DNS points to this server.'}
+                          : canRequestSSL ? 'Issue a Let’s Encrypt certificate after DNS points to this server.' : 'Certificate requests are unavailable for this workspace or role.'}
                   </p>
                   {host.certificateInfo?.exists && host.certificateInfo.expiresAt && (
                     <p className="font-mono text-[11px] text-muted">
@@ -688,7 +693,7 @@ function HostForm({
                 </>
               )}
             </div>
-            {host.tls.mode !== 'custom' && canManageSecurity && (
+            {host.tls.mode !== 'custom' && canRequestSSL && (
               <div className="flex flex-col items-start gap-2 sm:w-72 sm:shrink-0">
                 <div className="flex w-full flex-wrap items-center gap-2">
                   <Label htmlFor="cert-email" className="text-xs font-semibold">Certificate contact email</Label>
@@ -751,7 +756,7 @@ function HostForm({
               </Field>
             </div>
 
-            {!host && canManageSecurity && (
+            {!host && canRequestSSL && (
               <div className="space-y-3">
                 <Label className="flex items-center gap-2 font-semibold">
                   <Checkbox checked={enableSSL} onCheckedChange={(checked) => setEnableSSL(checked === true)} />
@@ -1010,7 +1015,7 @@ function HostForm({
             )}
             <Button disabled={disabled} onClick={onCancel} type="button">Cancel</Button>
             <Button disabled={disabled || noWritableApps || Boolean(host && !hostEdited)} type="submit" variant="primary">
-              {busy === 'Saving host' ? 'Saving…' : host ? 'Save changes' : enableSSL && canManageSecurity ? 'Save & request SSL' : 'Save host'}
+              {busy === 'Saving host' ? 'Saving…' : host ? 'Save changes' : enableSSL && canRequestSSL ? 'Save & request SSL' : 'Save host'}
             </Button>
           </div>
         </div>
@@ -1127,7 +1132,7 @@ function ActionBanner({
       : action.ssl === 'configured' ? 'is active with HTTPS.'
       : 'is active on NGINX.'
     const offerSSL = currentHost.enabled && currentHost.canWrite && currentHost.tlsMode === 'off'
-      && applications?.some((app) => app.id === currentHost.applicationId && app.canManageSecurity)
+      && applications?.some((app) => app.id === currentHost.applicationId && app.canManageSecurity && app.allowSSL)
     return (
       <Alert role="status" className="grid grid-cols-[auto_1fr_auto] items-center gap-3 sm:flex border-emerald-500/30 bg-emerald-500/5 px-4 py-3 text-sm">
         <span className="size-2 rounded-full bg-emerald-500" />

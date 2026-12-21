@@ -13,6 +13,8 @@ import (
 )
 
 type Application struct {
+	CanPublish        bool   `json:"canPublish"`
+	AllowSSL          bool   `json:"allowSSL"`
 	CanManageMembers  bool   `json:"canManageMembers"`
 	CanDelete         bool   `json:"canDelete"`
 	ID                string `json:"id"`
@@ -71,7 +73,7 @@ const visibleApplications = `
        WHERE p.user_id = $1 AND rp.permission_name = 'platform.admin'
     ) AS admin
  ), visible AS (
-    SELECT a.id, a.name, a.slug, viewer.admin,
+    SELECT a.id, a.name, a.slug, a.policy, viewer.admin,
            viewer.admin OR bool_or(rp.permission_name = 'proxy_hosts.write') AS can_write,
            viewer.admin OR bool_or(rp.permission_name = 'security.write') AS can_secure,
            viewer.admin OR bool_or(rp.permission_name = 'members.write') AS can_manage,
@@ -85,7 +87,7 @@ const visibleApplications = `
 
 func (store *Store) ListApplications(ctx context.Context, userID string) ([]Application, error) {
 	rows, err := store.Pool.Query(ctx, visibleApplications+`
- SELECT id, name, slug, can_write, can_secure, can_manage, can_delete FROM visible ORDER BY name`, userID)
+ SELECT id, name, slug, can_write, can_secure, can_manage, can_delete, admin, policy FROM visible ORDER BY name`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list applications: %w", err)
 	}
@@ -94,8 +96,16 @@ func (store *Store) ListApplications(ctx context.Context, userID string) ([]Appl
 	applications := make([]Application, 0)
 	for rows.Next() {
 		var application Application
-		if err := rows.Scan(&application.ID, &application.Name, &application.Slug, &application.CanWrite, &application.CanManageSecurity, &application.CanManageMembers, &application.CanDelete); err != nil {
+		var admin bool
+		var policy *model.WorkspacePolicy
+		if err := rows.Scan(&application.ID, &application.Name, &application.Slug, &application.CanWrite, &application.CanManageSecurity, &application.CanManageMembers, &application.CanDelete, &admin, &policy); err != nil {
 			return nil, fmt.Errorf("scan application: %w", err)
+		}
+		application.CanPublish = application.CanWrite && admin
+		application.AllowSSL = admin
+		if policy != nil {
+			application.CanPublish = application.CanWrite && len(store.protectedNetworks) > 0 && len(policy.AllowedNetworks) > 0 && len(policy.AllowedDomains) > 0 && len(policy.AllowedPorts) > 0
+			application.AllowSSL = application.CanPublish && policy.AllowSSL
 		}
 		applications = append(applications, application)
 	}
@@ -261,6 +271,9 @@ func (store *Store) CreateProxyHost(ctx context.Context, userID string, params C
 		}
 	}
 
+	if err := store.checkWorkspaceSite(ctx, transaction, userID, params.ApplicationID, site); err != nil {
+		return CreateProxyHostResult{}, err
+	}
 	tlsPolicy, _ := json.Marshal(model.TLSPolicy{Mode: "off", RedirectHTTP: true})
 	rateLimitPolicy, _ := json.Marshal(site.RateLimit)
 	wafPolicy, _ := json.Marshal(site.WAF)

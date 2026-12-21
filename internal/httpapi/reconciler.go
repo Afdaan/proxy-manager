@@ -16,8 +16,6 @@ import (
 	"github.com/afdaan/proxy-manager/internal/store"
 )
 
-const gatewayReconcileLockID = 742198534
-
 type CertificateInfo struct {
 	Exists    bool      `json:"exists"`
 	ExpiresAt time.Time `json:"expiresAt,omitempty"`
@@ -109,10 +107,10 @@ func (reconciler *Reconciler) Reconcile(ctx context.Context, deploymentID string
 	}
 	defer connection.Release()
 
-	if _, err := connection.Exec(ctx, "SELECT pg_advisory_lock($1)", gatewayReconcileLockID); err != nil {
+	if _, err := connection.Exec(ctx, "SELECT pg_advisory_lock($1)", store.GatewayReconcileLockID); err != nil {
 		return store.Deployment{}, fmt.Errorf("lock gateway reconciliation: %w", err)
 	}
-	defer connection.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", gatewayReconcileLockID) //nolint:errcheck
+	defer connection.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", store.GatewayReconcileLockID) //nolint:errcheck
 
 	prepared, err := reconciler.Store.PrepareDeployment(ctx, deploymentID)
 	if err != nil {

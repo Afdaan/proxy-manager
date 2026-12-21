@@ -31,6 +31,10 @@ func main() {
 		os.Exit(1)
 	}
 	defer dataStore.Close()
+	if err := dataStore.SetProtectedNetworks(os.Getenv("PROXY_MANAGER_PROTECTED_IPS")); err != nil {
+		slog.Error("invalid PROXY_MANAGER_PROTECTED_IPS", "error", err)
+		os.Exit(1)
+	}
 	if err := database.Migrate(startupCtx, dataStore.Pool); err != nil {
 		slog.Error("migrate database", "error", err)
 		os.Exit(1)

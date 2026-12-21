@@ -61,6 +61,9 @@ func (store *Store) PrepareAutomaticCertificate(ctx context.Context, userID stri
 	if detail.TLS.Mode == "custom" {
 		return CertificatePreparation{}, validationError(errors.New("custom TLS certificate must be preserved"))
 	}
+	if err := store.checkWorkspaceSite(ctx, transaction, userID, detail.ApplicationID, detail.certificateSite()); err != nil {
+		return CertificatePreparation{}, err
+	}
 	domains := append([]string{detail.PrimaryDomain}, detail.DomainAliases...)
 	if len(domains) == 0 || len(domains) > 20 {
 		return CertificatePreparation{}, validationError(errors.New("certificate request requires 1 to 20 domains"))
@@ -182,6 +185,10 @@ func (store *Store) FailAutomaticCertificate(ctx context.Context, userID, proxyH
 	return nil
 }
 
+func (detail ProxyHostDetail) certificateSite() model.Site {
+	return model.Site{Domains: append([]string{detail.PrimaryDomain}, detail.DomainAliases...), Upstreams: detail.Upstreams, TLS: model.TLSPolicy{Mode: "automatic"}}
+}
+
 func (store *Store) ActivateAutomaticCertificate(ctx context.Context, userID, proxyHostID string, expectedVersion int64, redirectHTTP *bool, requestID, sourceIP string) (CreateProxyHostResult, error) {
 	transaction, err := store.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -197,6 +204,12 @@ func (store *Store) ActivateAutomaticCertificate(ctx context.Context, userID, pr
 	}
 	if detail.Version != expectedVersion {
 		return CreateProxyHostResult{}, ErrStaleVersion
+	}
+	if err := requireSecurityWrite(ctx, transaction, userID, detail.ApplicationID); err != nil {
+		return CreateProxyHostResult{}, err
+	}
+	if err := store.checkWorkspaceSite(ctx, transaction, userID, detail.ApplicationID, detail.certificateSite()); err != nil {
+		return CreateProxyHostResult{}, err
 	}
 	if detail.TLS.Mode != "automatic" {
 		return CreateProxyHostResult{}, errors.New("proxy host is not configured for automatic TLS")

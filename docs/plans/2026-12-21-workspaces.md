@@ -1,13 +1,13 @@
 # Workspace dan akses multi-user
 
-**Status 1/5 fase selesai lokal · 21 Desember 2026**
+**Status 2/5 fase selesai lokal · 21 Desember 2026**
 
 Tujuan awalnya sederhana. Dua guru bisa mengelola host sekolah bersama. Teman yang hanya punya akses ke proyek pribadi tidak bisa melihat atau mengubah host sekolah. Platform Admin bisa melihat semua host, pembuatnya, dan status konfigurasi dari satu halaman.
 
 | Fase | Hasil yang bisa dicoba | Status |
 |---|---|---|
 | 1 | Buat workspace dan pasang role per anggota | Lulus tes lokal |
-| 2 | Batasi jaringan dan domain yang boleh dipublikasikan | Belum mulai |
+| 2 | Batasi jaringan dan domain yang boleh dipublikasikan | Lulus tes lokal |
 | 3 | Pindah workspace, lihat seluruh host dan siapa yang mengubahnya | Belum mulai |
 | 4 | Uji reconcile lintas workspace dan pemulihan saat gagal | Belum mulai |
 | 5 | Migrasi dan uji terbatas di homelab | Belum mulai |
@@ -48,11 +48,11 @@ Platform Admin punya seluruh kemampuan di atas dan mengatur batas workspace. Pis
 
 ## Fase 2 — Batas jaringan dan domain
 
-- [ ] Platform Admin mengatur IP/CIDR, rentang port, domain yang diizinkan, serta izin SSL per workspace. Workspace baru tanpa kebijakan tidak dapat mempublikasikan host.
-- [ ] Terapkan aturan pada domain utama, seluruh alias, backend utama, tambahan dan cadangan, termasuk port implisit HTTP/HTTPS. Periksa juga saat enable, request SSL dan sebelum aktivasi. Pastikan pencocokan subdomain menghormati batas label DNS.
-- [ ] Mulai dengan IP literal untuk workspace terbatas. Blokir loopback, link-local, alamat pengelolaan gateway, router dan Proxmox. Inventarisasi hostname lama sebelum migrasi. Hindari izin berbasis hasil resolusi DNS satu kali.
-- [ ] Tampilkan dampak sebelum memperketat kebijakan. Tolak perubahan yang meninggalkan host aktif melanggar aturan sampai host diperbaiki atau dinonaktifkan. Cegah revisi antrean lama melewati aturan baru.
-- [ ] Audit perubahan kebijakan. Tolak konflik domain tanpa membocorkan pemilik workspace lain.
+- [x] Platform Admin mengatur IP/CIDR, rentang port, domain yang diizinkan, serta izin SSL per workspace. Workspace baru tanpa kebijakan tidak dapat mempublikasikan host.
+- [x] Terapkan aturan pada domain utama, seluruh alias, backend utama, tambahan dan cadangan, termasuk port implisit HTTP/HTTPS. Periksa juga saat enable, request SSL dan sebelum aktivasi. Pastikan pencocokan subdomain menghormati batas label DNS.
+- [x] Mulai dengan IP literal untuk workspace terbatas. Blokir loopback, link-local, alamat pengelolaan gateway, router dan Proxmox. Inventarisasi hostname lama sebelum migrasi. Hindari izin berbasis hasil resolusi DNS satu kali.
+- [x] Tampilkan dampak sebelum memperketat kebijakan. Tolak perubahan yang meninggalkan host aktif melanggar aturan sampai host diperbaiki atau dinonaktifkan. Cegah revisi antrean lama melewati aturan baru.
+- [x] Audit perubahan kebijakan. Tolak konflik domain tanpa membocorkan pemilik workspace lain.
 
 **Lulus jika** kebijakan contoh Sekolah mengizinkan `192.168.255.10:8080` dan `ujian.sekolah.example.com`. Port 22, IP di luar izin, alias lintas workspace dan backend cadangan terlarang ditolak sebelum tersimpan. Nilai contoh perlu disesuaikan dengan inventaris LAN.
 

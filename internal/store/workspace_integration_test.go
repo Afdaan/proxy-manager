@@ -84,10 +84,76 @@ func TestWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("operator: %+v", apps)
 	}
 	params := CreateProxyHostParams{ApplicationID: a, PrimaryDomain: "test.example.org", SecurityHeaders: true, Upstreams: []model.Upstream{{URL: "http://192.168.1.5:8000", Weight: 1}}}
+	if s.SetProtectedNetworks("192.168.1.1/24") == nil {
+		t.Fatal("noncanonical management network accepted")
+	}
+	check(s.SetProtectedNetworks("192.168.1.1/32"))
+	if _, err = s.CreateProxyHost(ctx, member, params); !errors.Is(err, ErrValidation) {
+		t.Fatalf("workspace without policy: %v", err)
+	}
+	policy := model.WorkspacePolicy{
+		AllowedNetworks: []string{"192.168.1.0/24"},
+		AllowedPorts:    []string{"8000-8080"},
+		AllowedDomains:  []string{"*.example.org"},
+	}
+	if _, err = s.WorkspacePolicy(ctx, change, &policy, 1, true); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("owner changing restrictions: %v", err)
+	}
+	school := WorkspaceChange{ID: a, ActorID: admin, RequestID: "test"}
+	for _, id := range []string{a, b} {
+		target := WorkspaceChange{ID: id, ActorID: admin, RequestID: "test"}
+		initial, err := s.WorkspacePolicy(ctx, target, nil, 0, false)
+		check(err)
+		_, err = s.WorkspacePolicy(ctx, target, &policy, initial.Version, true)
+		check(err)
+		if _, err = s.WorkspacePolicy(ctx, target, &policy, initial.Version, true); !errors.Is(err, ErrStaleVersion) {
+			t.Fatalf("stale policy: %v", err)
+		}
+	}
+	check(s.SetProtectedNetworks(""))
+	if _, err = s.CreateProxyHost(ctx, member, params); !errors.Is(err, ErrValidation) {
+		t.Fatalf("missing protected networks: %v", err)
+	}
+	check(s.SetProtectedNetworks("192.168.1.1"))
+	denied := params
+	denied.DomainAliases = []string{"notexample.org"}
+	if _, err = s.CreateProxyHost(ctx, member, denied); !errors.Is(err, ErrValidation) {
+		t.Fatalf("denied alias: %v", err)
+	}
+	denied.DomainAliases = nil
+	denied.Upstreams = append(params.Upstreams, model.Upstream{URL: "http://192.168.1.1:8000", Backup: true})
+	if _, err = s.CreateProxyHost(ctx, member, denied); !errors.Is(err, ErrValidation) {
+		t.Fatalf("protected backup: %v", err)
+	}
 	result, err := s.CreateProxyHost(ctx, member, params)
 	check(err)
 	h := result.ProxyHost
+	cert := PrepareCertificateParams{ProxyHostID: h.ID, Version: h.Version, Email: "operator@example.org", RequestID: "test"}
+	if _, err = s.PrepareAutomaticCertificate(ctx, owner, cert); !errors.Is(err, ErrValidation) {
+		t.Fatalf("disabled SSL: %v", err)
+	}
+	current, err := s.WorkspacePolicy(ctx, school, nil, 0, false)
+	check(err)
+	strict := policy
+	strict.AllowedPorts = []string{"8080"}
+	preview, err := s.WorkspacePolicy(ctx, school, &strict, current.Version, false)
+	check(err)
+	if len(preview.Conflicts) != 1 {
+		t.Fatalf("expected one affected host: %+v", preview)
+	}
+	if _, err = s.WorkspacePolicy(ctx, school, &strict, current.Version, true); !errors.Is(err, ErrConflict) {
+		t.Fatalf("unsafe policy change: %v", err)
+	}
+	if _, err = s.UpdateProxyHost(ctx, member, UpdateProxyHostParams{
+		ID: h.ID, Version: h.Version, Enabled: true, PrimaryDomain: h.PrimaryDomain, SecurityHeaders: true,
+		Upstreams: []model.Upstream{{URL: "http://192.168.1.5:22"}},
+	}); !errors.Is(err, ErrValidation) {
+		t.Fatalf("disallowed edit: %v", err)
+	}
 	params.ApplicationID = b
+	if _, err = s.CreateProxyHost(ctx, admin, params); !errors.Is(err, ErrConflict) {
+		t.Fatalf("domain collision: %v", err)
+	}
 	params.PrimaryDomain = "other.example.org"
 	if _, err = s.CreateProxyHost(ctx, member, params); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("cross-workspace create: %v", err)
@@ -154,5 +220,65 @@ func TestWorkspaceIsolation(t *testing.T) {
 	check(s.SetWorkspaceMember(ctx, change, email, "", 5))
 	if _, err = s.GetProxyHost(ctx, member, h.ID); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("revoked membership: %v", err)
+	}
+
+	// A pending disable does not remove the running generation.
+	_, err = pool.Exec(ctx, "UPDATE gateway_state SET active_generation=$1", other.Deployment.Generation)
+	check(err)
+	update := UpdateProxyHostParams{ID: other.ProxyHost.ID, Version: other.ProxyHost.Version, PrimaryDomain: other.ProxyHost.PrimaryDomain, SecurityHeaders: true, Upstreams: params.Upstreams}
+	disabled, err := s.UpdateProxyHost(ctx, admin, update)
+	check(err)
+	if _, err = s.WorkspacePolicy(ctx, adminChange, &strict, 2, true); !errors.Is(err, ErrConflict) {
+		t.Fatalf("live host missed: %v", err)
+	}
+	_, err = pool.Exec(ctx, "UPDATE gateway_state SET active_generation=$1", disabled.Deployment.Generation)
+	check(err)
+	_, err = s.WorkspacePolicy(ctx, adminChange, &strict, 2, true)
+	check(err)
+	update.Enabled = true
+	update.Version = disabled.ProxyHost.Version
+	if _, err = s.UpdateProxyHost(ctx, admin, update); !errors.Is(err, ErrValidation) {
+		t.Fatalf("forbidden re-enable: %v", err)
+	}
+	var count int
+	check(pool.QueryRow(ctx, "SELECT count(*) FROM audit_logs WHERE action='workspace.policy'").Scan(&count))
+	if count != 3 {
+		t.Fatalf("policy audit count %d", count)
+	}
+	policy.AllowSSL = true
+	_, err = s.WorkspacePolicy(ctx, school, &policy, current.Version, true)
+	check(err)
+	prep, err := s.PrepareAutomaticCertificate(ctx, owner, cert)
+	check(err)
+	// A management address added after queueing must still block activation.
+	check(s.SetProtectedNetworks("192.168.1.5/32"))
+	if _, err = s.ActivateAutomaticCertificate(ctx, owner, h.ID, prep.Version, nil, "test", ""); !errors.Is(err, ErrValidation) {
+		t.Fatalf("protected certificate activation: %v", err)
+	}
+	prepared, err := s.PrepareDeployment(ctx, prep.Deployment.ID)
+	check(err)
+	if prepared.Process || prepared.Deployment.Status != "failed" {
+		t.Fatalf("queued deployment bypassed protected address: %s", prepared.Deployment.Status)
+	}
+
+	// Simulate a workspace predating the policy migration.
+	_, err = pool.Exec(ctx, "UPDATE applications SET policy=NULL WHERE id=$1", a)
+	check(err)
+	params.PrimaryDomain = "legacy.example.org"
+	params.Upstreams = []model.Upstream{{URL: "http://legacy.internal:8000"}}
+	if _, err = s.CreateProxyHost(ctx, owner, params); !errors.Is(err, ErrValidation) {
+		t.Fatalf("legacy member: %v", err)
+	}
+	legacy, err := s.CreateProxyHost(ctx, admin, params)
+	check(err)
+	inventory, err := s.WorkspacePolicy(ctx, school, nil, 0, false)
+	check(err)
+	if inventory.Policy != nil || len(inventory.HostnameBackends) != 1 {
+		t.Fatalf("legacy inventory: %+v", inventory)
+	}
+	prepared, err = s.PrepareDeployment(ctx, legacy.Deployment.ID)
+	check(err)
+	if !prepared.Process {
+		t.Fatal("legacy deployment blocked")
 	}
 }

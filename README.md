@@ -198,6 +198,19 @@ User changes use optimistic versions and a PostgreSQL advisory lock. Concurrent
 admin edits cannot silently overwrite each other, and the final enabled
 platform administrator cannot be disabled or demoted.
 
+### Workspace restrictions
+
+New workspaces, including Default on a fresh install, start with publishing blocked.
+Existing sites keep running. Only platform admins can publish in legacy workspaces until the first policy is saved.
+
+1. Set `PROXY_MANAGER_PROTECTED_IPS` on the API server to a comma-separated list of all gateway, router, Proxmox and management IPs or CIDRs. Include IPv6 addresses where applicable. Restart the API. An empty value blocks restricted publications and deployment of revisions containing restricted sites.
+2. Open **Access → Workspaces → Restrictions**. Review hostname backends. Use literal IPs for all restricted backends, including backups. Grant only the required IPs, ports and domains. For example, allow `192.168.255.10`, `8080` and `*.school.example.org`. The wildcard includes nested subdomains and excludes the apex. Public SSL is a separate permission.
+3. Preview impact. Fix or disable conflicting hosts and wait for the gateway to apply those changes. Preview again and save. Saving enables restrictions permanently, including for admins. Empty lists block publication.
+
+Protected addresses override workspace allowances. Changes to the server environment take effect on subsequent validation and do not remove existing live routes. Use network firewall rules for independent enforcement.
+
+## Gateway revisions
+
 Each successful deployment creates an immutable revision:
 
 ```text

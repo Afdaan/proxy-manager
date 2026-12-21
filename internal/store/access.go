@@ -13,7 +13,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const accessManagementLockID = 742198534
+// Policy updates and role changes share the activation lock.
+const GatewayReconcileLockID = 742198534
 
 type ApplicationRole struct {
 	ID          string   `json:"id"`
@@ -577,7 +578,7 @@ func countOtherEnabledAdministrators(ctx context.Context, transaction pgx.Tx, ex
 }
 
 func lockAccessManagement(ctx context.Context, transaction pgx.Tx) error {
-	if _, err := transaction.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", accessManagementLockID); err != nil {
+	if _, err := transaction.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", GatewayReconcileLockID); err != nil {
 		return fmt.Errorf("lock access management: %w", err)
 	}
 	return nil

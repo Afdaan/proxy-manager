@@ -73,6 +73,8 @@ export interface Application {
   canDelete: boolean
   canManageSecurity: boolean
   canManageMembers: boolean
+  canPublish: boolean
+  allowSSL: boolean
 }
 
 export interface ProxyHost {
@@ -257,6 +259,32 @@ export async function deleteProxyHost(proxyHostId: string, version: number): Pro
 export async function getDeployments(): Promise<Deployment[]> {
   const result = await request<{ deployments: Deployment[] }>('/api/v1/deployments')
   return result.deployments
+}
+
+export interface WorkspacePolicy {
+  allowedNetworks: string[]
+  allowedPorts: string[]
+  allowedDomains: string[]
+  allowSSL: boolean
+}
+
+interface WorkspacePolicyResult {
+  policy: WorkspacePolicy | null
+  version: number
+  protectedNetworks: string[]
+  hostnameBackends: string[]
+  conflicts: string[]
+}
+
+export function getWorkspacePolicy(id: string) {
+  return request<WorkspacePolicyResult>(`/api/v1/workspaces/${encodeURIComponent(id)}/policy`)
+}
+
+export function updateWorkspacePolicy(id: string, input: { policy: WorkspacePolicy; version: number }, preview: boolean) {
+  return request<WorkspacePolicyResult>(`/api/v1/workspaces/${encodeURIComponent(id)}/policy${preview ? '/preview' : ''}`, {
+    method: preview ? 'POST' : 'PUT',
+    body: JSON.stringify(input),
+  })
 }
 
 export interface WorkspaceMember {

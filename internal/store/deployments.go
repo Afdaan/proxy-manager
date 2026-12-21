@@ -239,7 +239,17 @@ func (store *Store) PrepareDeployment(ctx context.Context, deploymentID string) 
 	if err := json.Unmarshal(desiredState, &prepared.Config); err != nil {
 		return PreparedDeployment{}, fmt.Errorf("decode desired state: %w", err)
 	}
-	prepared.Process = true
+	if policyErr := store.checkDeploymentPolicies(ctx, transaction, prepared.Config.Sites); policyErr != nil {
+		if !errors.Is(policyErr, ErrValidation) {
+			return PreparedDeployment{}, policyErr
+		}
+		prepared.Deployment, err = transitionDeploymentTx(ctx, transaction, deploymentID, "validating", "failed", policyErr.Error())
+		if err != nil {
+			return PreparedDeployment{}, err
+		}
+	} else {
+		prepared.Process = true
+	}
 	if err := transaction.Commit(ctx); err != nil {
 		return PreparedDeployment{}, fmt.Errorf("commit deployment preparation: %w", err)
 	}

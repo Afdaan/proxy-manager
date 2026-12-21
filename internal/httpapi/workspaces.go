@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/afdaan/proxy-manager/internal/model"
 	"github.com/afdaan/proxy-manager/internal/store"
 )
 
@@ -76,4 +77,30 @@ func (server Server) writeWorkspaceError(w http.ResponseWriter, r *http.Request,
 		return server.writeAccessError(w, r, err, "workspace changed")
 	}
 	return true
+}
+
+func (server Server) workspacePolicy(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Policy  *model.WorkspacePolicy
+		Version int64
+	}
+	if r.Method != http.MethodGet {
+		if err := decodeJSON(w, r, &input, 65536); err != nil || input.Policy == nil || input.Version < 1 || input.Policy.AllowedNetworks == nil || input.Policy.AllowedPorts == nil || input.Policy.AllowedDomains == nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "policy lists and version are required")
+			return
+		}
+	}
+	result, err := server.Store.WorkspacePolicy(r.Context(), workspaceChange(r), input.Policy, input.Version, r.Method == http.MethodPut)
+	switch {
+	case errors.Is(err, store.ErrConflict):
+		writeError(w, http.StatusConflict, "policy_conflict", "Active hosts conflict with these restrictions. Preview again.")
+	case errors.Is(err, store.ErrStaleVersion):
+		writeError(w, http.StatusConflict, "stale_version", "Workspace changed. Reload before saving.")
+	case errors.Is(err, store.ErrValidation):
+		writeError(w, http.StatusBadRequest, "invalid_policy", strings.TrimPrefix(err.Error(), store.ErrValidation.Error()+": "))
+	default:
+		if !server.writeWorkspaceError(w, r, err) {
+			writeJSON(w, http.StatusOK, result)
+		}
+	}
 }

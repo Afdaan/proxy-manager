@@ -94,7 +94,7 @@ func (store *Store) AccessOverview(ctx context.Context, actorUserID string) (Acc
 		return AccessOverview{}, ErrForbidden
 	}
 
-	applications, err := store.listAllApplications(ctx)
+	applications, err := store.ListApplications(ctx, actorUserID)
 	if err != nil {
 		return AccessOverview{}, err
 	}
@@ -123,9 +123,6 @@ func (store *Store) CreateManagedUser(ctx context.Context, actorUserID string, p
 	if err != nil {
 		return ManagedUser{}, err
 	}
-	if !params.PlatformAdmin && len(memberships) == 0 {
-		return ManagedUser{}, errors.New("an enabled user requires platform or application access")
-	}
 	if err := validatePassword(params.Password); err != nil {
 		return ManagedUser{}, err
 	}
@@ -138,7 +135,7 @@ func (store *Store) CreateManagedUser(ctx context.Context, actorUserID string, p
 		return ManagedUser{}, err
 	}
 
-	transaction, err := store.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	transaction, err := store.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return ManagedUser{}, fmt.Errorf("begin user create: %w", err)
 	}
@@ -189,14 +186,11 @@ func (store *Store) UpdateManagedUser(ctx context.Context, actorUserID string, p
 	if err != nil {
 		return ManagedUser{}, err
 	}
-	if params.Enabled && !params.PlatformAdmin && len(memberships) == 0 {
-		return ManagedUser{}, errors.New("an enabled user requires platform or application access")
-	}
 	if params.Version < 1 {
 		return ManagedUser{}, errors.New("version must be at least 1")
 	}
 
-	transaction, err := store.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	transaction, err := store.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return ManagedUser{}, fmt.Errorf("begin user update: %w", err)
 	}
@@ -271,7 +265,18 @@ func (store *Store) UpdateManagedUser(ctx context.Context, actorUserID string, p
 		DELETE FROM user_platform_roles WHERE user_id = $1 AND role_id = $2`, params.ID, platformAdminRoleID); err != nil {
 		return ManagedUser{}, fmt.Errorf("remove platform administrator: %w", err)
 	}
+	var owned []string
+	if wasEnabled {
+		if err := transaction.QueryRow(ctx, `
+			SELECT ARRAY(SELECT application_id::text FROM application_memberships WHERE user_id=$1 AND role_id=$2)
+		`, params.ID, applicationOwnerRoleID).Scan(&owned); err != nil {
+			return ManagedUser{}, err
+		}
+	}
 	if err := replaceMemberships(ctx, transaction, params.ID, memberships); err != nil {
+		return ManagedUser{}, err
+	}
+	if err := ensureOwners(ctx, transaction, owned); err != nil {
 		return ManagedUser{}, err
 	}
 	if !params.Enabled {
@@ -341,26 +346,6 @@ func (store *Store) ResetManagedUserPassword(ctx context.Context, actorUserID, t
 		return fmt.Errorf("commit password reset: %w", err)
 	}
 	return nil
-}
-
-func (store *Store) listAllApplications(ctx context.Context) ([]Application, error) {
-	rows, err := store.Pool.Query(ctx, `
-		SELECT id, name, slug, true, true
-		FROM applications
-		ORDER BY name`)
-	if err != nil {
-		return nil, fmt.Errorf("list access applications: %w", err)
-	}
-	defer rows.Close()
-	applications := make([]Application, 0)
-	for rows.Next() {
-		var application Application
-		if err := rows.Scan(&application.ID, &application.Name, &application.Slug, &application.CanWrite, &application.CanManageSecurity); err != nil {
-			return nil, fmt.Errorf("scan access application: %w", err)
-		}
-		applications = append(applications, application)
-	}
-	return applications, rows.Err()
 }
 
 func (store *Store) listApplicationRoles(ctx context.Context) ([]ApplicationRole, error) {

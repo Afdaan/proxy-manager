@@ -2,17 +2,17 @@ import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
 import { Link, Outlet } from '@tanstack/react-router'
 import { Activity, Boxes, LogOut, Network, ShieldCheck, UsersRound } from 'lucide-react'
 
-import { APIError, getCurrentUser, logout } from '../api/client'
+import { APIError, getApplications, getCurrentUser, logout } from '../api/client'
 import { cn } from '../lib/utils'
 import { LoginPage } from '../pages/login'
 import { ThemeToggle } from './theme-toggle'
 import { Button } from './ui/button'
 
 const navigation = [
-  { to: '/', label: 'Overview', icon: Activity, adminOnly: false },
-  { to: '/proxy-hosts', label: 'Proxy hosts', icon: Network, adminOnly: false },
-  { to: '/security', label: 'Security', icon: ShieldCheck, adminOnly: false },
-  { to: '/access', label: 'Access', icon: UsersRound, adminOnly: true },
+  { to: '/', label: 'Overview', icon: Activity },
+  { to: '/proxy-hosts', label: 'Proxy hosts', icon: Network },
+  { to: '/security', label: 'Security', icon: ShieldCheck },
+  { to: '/access', label: 'Access', icon: UsersRound },
 ] as const
 
 export function AppShell() {
@@ -21,6 +21,11 @@ export function AppShell() {
     queryKey: ['session'],
     queryFn: getCurrentUser,
     retry: false,
+  })
+  const applications = useQuery({
+    queryKey: ['applications'],
+    queryFn: getApplications,
+    enabled: sessionQuery.data?.platformAdmin === false,
   })
   const logoutMutation = useMutation({
     mutationFn: logout,
@@ -37,7 +42,8 @@ export function AppShell() {
     return <div className="grid min-h-screen place-items-center text-sm text-danger">Control plane unavailable.</div>
   }
 
-  const visibleNavigation = navigation.filter((item) => !item.adminOnly || sessionQuery.data.platformAdmin)
+  const canManageAccess = sessionQuery.data.platformAdmin || applications.data?.some((app) => app.canManageMembers)
+  const visibleNavigation = navigation.filter((item) => item.to !== '/access' || canManageAccess)
 
   return (
     <div className="min-h-screen lg:grid lg:grid-cols-[14rem_minmax(0,1fr)]">

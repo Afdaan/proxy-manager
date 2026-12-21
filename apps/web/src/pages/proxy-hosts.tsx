@@ -74,6 +74,7 @@ export function ProxyHostsPage() {
   const deploymentsQuery = useQuery({
     queryKey: ['deployments'],
     queryFn: getDeployments,
+    enabled: Boolean(user?.platformAdmin),
     retry: false,
     refetchInterval: (query) => {
       if (query.state.error) {
@@ -190,7 +191,7 @@ export function ProxyHostsPage() {
     )
   }, [hostsQuery.data, search, lastAction])
 
-  const latestDeployment = deploymentsQuery.data?.[0]
+  const latestDeployment = user?.platformAdmin ? deploymentsQuery.data?.[0] : undefined
   const anyHostShowingIssue = hostsQuery.data?.some((host) => ['failed', 'retrying'].includes(host.configurationStatus)) ?? false
   const showFallbackGatewayBanner = !lastAction && latestDeployment && ['failed', 'retrying'].includes(latestDeployment.status) && !anyHostShowingIssue
 
@@ -201,7 +202,7 @@ export function ProxyHostsPage() {
           <h2 className="text-3xl font-semibold tracking-[-0.04em]">Proxy hosts</h2>
           <p className="mt-1 text-sm text-muted">Route public domains to services on your network.</p>
         </div>
-        <Button onClick={() => { resetMutations(); setCreating(true) }} variant="primary">
+        <Button disabled={!applicationsQuery.data?.some((app) => app.canWrite)} onClick={() => { resetMutations(); setCreating(true) }} variant="primary">
           <Plus className="size-4" /> Add proxy host
         </Button>
       </section>
@@ -212,7 +213,7 @@ export function ProxyHostsPage() {
           onDismiss={() => setLastAction(null)}
           onEdit={(id) => { resetMutations(); setEditingHostID(id) }}
           applications={applicationsQuery.data}
-          deployments={deploymentsQuery.data}
+          deployments={user?.platformAdmin ? deploymentsQuery.data : undefined}
           hosts={hostsQuery.data}
         />
       )}
@@ -391,7 +392,7 @@ export function ProxyHostsPage() {
                               <Pencil className="size-4" />
                             </Button>
                           </Tooltip>
-                          {(!host.accessRestricted || applicationsQuery.data?.some((app) => app.id === host.applicationId && app.canManageSecurity)) && (
+                          {applicationsQuery.data?.some((app) => app.id === host.applicationId && app.canDelete) && (
                             <Tooltip content="Delete host">
                               <Button
                                 aria-label={`Delete ${host.primaryDomain}`}
@@ -535,7 +536,8 @@ function HostForm({
   const writableApps = useMemo(() => applications.filter((application) => application.canWrite), [applications])
   const [selectedApp, setSelectedApp] = useState('')
   const applicationId = host?.applicationId ?? (selectedApp || writableApps[0]?.id || '')
-  const canManageSecurity = applications.some((app) => app.id === applicationId && app.canManageSecurity)
+  const workspace = applications.find((app) => app.id === applicationId)
+  const canManageSecurity = workspace?.canManageSecurity
   const originalAllow = host?.access.allowedCidrs?.join('\n') ?? ''
   const originalDeny = host?.access.deniedCidrs?.join('\n') ?? ''
   const [allow, setAllow] = useState(originalAllow)
@@ -585,7 +587,7 @@ function HostForm({
       return
     }
     if (accessChanged && !canManageSecurity) {
-      setLocalError('Select an application where you can manage IP rules or reset the rules.')
+      setLocalError('Select a workspace where you can manage IP rules or reset the rules.')
       return
     }
     const allowedCidrs = splitEntries(allow)
@@ -624,7 +626,7 @@ function HostForm({
         paranoiaLevel: Number(form.get('wafParanoia') ?? host?.waf.paranoiaLevel ?? 1),
         excludedRuleIds: host?.waf.excludedRuleIds,
       },
-      securityHeaders: form.get('securityHeaders') === 'on',
+      securityHeaders: canManageSecurity ? form.get('securityHeaders') === 'on' : host?.securityHeaders ?? true,
       maxBodySizeMb: Number(form.get('maxBodySizeMb') ?? host?.maxBodySizeMb ?? 10),
     }
     if (accessChanged && originalAllow && !allowedCidrs.length) {
@@ -820,10 +822,17 @@ function HostForm({
                 />
               </Field>
               {!host && writableApps.length > 1 ? (
-                <Field label="Application">
+                <Field label="Workspace">
                   <Select
                     value={applicationId}
-                    onValueChange={(value) => { setSelectedApp(value); setEnableSSL(false) }}
+                    onValueChange={(value) => {
+                      setSelectedApp(value)
+                      setEnableSSL(false)
+                      if (!applications.find((app) => app.id === value)?.canManageSecurity) {
+                        setRateLimitEnabled(false)
+                        setWafMode('off')
+                      }
+                    }}
                     name="applicationId"
                     required
                   >
@@ -834,7 +843,7 @@ function HostForm({
                 </Field>
               ) : !noWritableApps && (
                 <dl className="min-w-0 text-sm">
-                  <dt className="font-semibold">Application</dt>
+                  <dt className="font-semibold">Workspace</dt>
                   <dd className="mt-2 flex min-h-9 items-center gap-2 wrap-anywhere">
                     {host && <Lock className="size-4 shrink-0 text-muted" aria-hidden="true" />}
                     {host?.application ?? writableApps[0]?.name}
@@ -845,7 +854,7 @@ function HostForm({
             </div>
 
             {noWritableApps && (
-              <Alert className="text-sm text-danger">No writable application is assigned to your account.</Alert>
+              <Alert className="text-sm text-danger">No writable workspace is assigned to your account.</Alert>
             )}
             {autoTLSLocked && (
               <Alert role="note" className="border-amber-500/30 bg-amber-500/10 text-xs leading-5 text-muted">
@@ -877,7 +886,7 @@ function HostForm({
                   </Label>
                 )}
                 <Label className="flex min-h-9 items-center gap-2 text-sm">
-                  <Checkbox onCheckedChange={() => setHostEdited(true)} defaultChecked={host?.securityHeaders ?? true} name="securityHeaders" /> Security headers
+                  <Checkbox disabled={!canManageSecurity} onCheckedChange={() => setHostEdited(true)} defaultChecked={host?.securityHeaders ?? true} name="securityHeaders" /> Security headers
                 </Label>
                 <Field label="Maximum request body">
                   <div className="relative">
@@ -949,7 +958,7 @@ function HostForm({
                 <Card className="min-w-0 p-4">
                   <Label className="flex items-center justify-between gap-4 text-sm font-semibold">
                     Rate limiting
-                    <Checkbox checked={rateLimitEnabled} onCheckedChange={(checked) => { setHostEdited(true); setRateLimitEnabled(checked === true) }} />
+                    <Checkbox disabled={!canManageSecurity} checked={rateLimitEnabled} onCheckedChange={(checked) => { setHostEdited(true); setRateLimitEnabled(checked === true) }} />
                   </Label>
                   <div className="mt-4 grid grid-cols-2 gap-3">
                     <Field label="Requests"><Input defaultValue={host?.rateLimit.requests || 60} disabled={!rateLimitEnabled} min="1" name="rateRequests" type="number" /></Field>
@@ -969,7 +978,7 @@ function HostForm({
                 </Card>
                 <Card className="min-w-0 p-4">
                   <Field label="Web application firewall">
-                    <Select onValueChange={(value) => { setHostEdited(true); setWafMode(value as typeof wafMode) }} value={wafMode}>
+                    <Select disabled={!canManageSecurity} onValueChange={(value) => { setHostEdited(true); setWafMode(value as typeof wafMode) }} value={wafMode}>
                       <SelectItem value="off">Off</SelectItem>
                       <SelectItem value="detect">Detect only</SelectItem>
                       <SelectItem value="block">Block requests</SelectItem>
@@ -994,8 +1003,8 @@ function HostForm({
             )}
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-            {host && (
-              <Button disabled={disabled || (!canManageSecurity && Boolean(originalAllow || originalDeny))} className="px-1 text-danger sm:px-3" variant="ghost" onClick={onDelete} type="button">
+            {host && workspace?.canDelete && (
+              <Button disabled={disabled} className="px-1 text-danger sm:px-3" variant="ghost" onClick={onDelete} type="button">
                 {busy === 'Deleting host' ? 'Deleting…' : 'Delete'}
               </Button>
             )}
@@ -1108,7 +1117,7 @@ function ActionBanner({
 
   const currentHost = hosts?.find((host) => host.id === action.result.proxyHost.id) ?? action.result.proxyHost
   const liveDeployment = deployments?.find((item) => item.id === action.result.deployment.id) ?? action.result.deployment
-  const deploymentStatus = liveDeployment.status
+  const deploymentStatus = !deployments && currentHost.configurationStatus === 'active' ? 'succeeded' : liveDeployment.status
   const failed = deploymentStatus === 'failed' || deploymentStatus === 'rolled_back' || currentHost.configurationStatus === 'failed'
   const waiting = pendingDeploymentStatuses.has(deploymentStatus)
   const succeeded = !failed && ['succeeded', 'superseded'].includes(deploymentStatus) && currentHost.configurationStatus === 'active'

@@ -70,7 +70,9 @@ export interface Application {
   name: string
   slug: string
   canWrite: boolean
+  canDelete: boolean
   canManageSecurity: boolean
+  canManageMembers: boolean
 }
 
 export interface ProxyHost {
@@ -255,6 +257,30 @@ export async function deleteProxyHost(proxyHostId: string, version: number): Pro
 export async function getDeployments(): Promise<Deployment[]> {
   const result = await request<{ deployments: Deployment[] }>('/api/v1/deployments')
   return result.deployments
+}
+
+export interface WorkspaceMember {
+  email: string
+  displayName: string
+  roleId: string
+  enabled: boolean
+  version: number
+}
+
+export function createWorkspace(input: { name: string; slug: string; ownerEmail: string }) {
+  return request<{ id: string }>('/api/v1/workspaces', { method: 'POST', body: JSON.stringify(input) })
+}
+
+export function renameWorkspace(id: string, name: string) {
+  return request<void>(`/api/v1/workspaces/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ name }) })
+}
+
+export function getWorkspaceMembers(id: string) {
+  return request<{ members: WorkspaceMember[]; roles: ApplicationRole[] }>(`/api/v1/workspaces/${encodeURIComponent(id)}/members`)
+}
+
+export function setWorkspaceMember(id: string, input: Pick<WorkspaceMember, 'email' | 'roleId' | 'version'>) {
+  return request<void>(`/api/v1/workspaces/${encodeURIComponent(id)}/members`, { method: 'PUT', body: JSON.stringify(input) })
 }
 
 export function getAccessOverview(): Promise<AccessOverview> {

@@ -138,10 +138,12 @@ func (store *Store) UpdateProxyHost(ctx context.Context, userID string, params U
 		SecurityHeaders: params.SecurityHeaders,
 		MaxBodySizeMB:   params.MaxBodySizeMB,
 	}
-	if params.Access != nil {
+	if current.protected() || params.Access != nil || site.RateLimit.Enabled || (site.WAF.Mode != "" && site.WAF.Mode != "off") || site.SecurityHeaders != current.SecurityHeaders {
 		if err := requireSecurityWrite(ctx, transaction, userID, current.ApplicationID); err != nil {
 			return CreateProxyHostResult{}, err
 		}
+	}
+	if params.Access != nil {
 		// Omitting a list preserves it. Only an explicit empty array clears it.
 		if params.Access.AllowedCIDRs != nil {
 			site.Access.AllowedCIDRs = params.Access.AllowedCIDRs
@@ -267,7 +269,7 @@ func (store *Store) DeleteProxyHost(ctx context.Context, userID string, params D
 	if err != nil {
 		return DeleteProxyHostResult{}, err
 	}
-	allowed, err := hasApplicationPermission(ctx, transaction, userID, current.ApplicationID, "proxy_hosts.write")
+	allowed, err := hasApplicationPermission(ctx, transaction, userID, current.ApplicationID, "proxy_hosts.delete")
 	if err != nil {
 		return DeleteProxyHostResult{}, err
 	}
@@ -472,4 +474,10 @@ func firstUpstreamURL(upstreams []model.Upstream) string {
 		return ""
 	}
 	return upstreams[0].URL
+}
+
+func (host ProxyHostDetail) protected() bool {
+	return len(host.Access.AllowedCIDRs)+len(host.Access.DeniedCIDRs) > 0 ||
+		host.RateLimit.Enabled || (host.TLS.Mode != "" && host.TLS.Mode != "off") ||
+		(host.WAF.Mode != "" && host.WAF.Mode != "off") || (host.Geo.Mode != "" && host.Geo.Mode != "off")
 }

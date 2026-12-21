@@ -121,6 +121,8 @@ func (server Server) writeAccessError(response http.ResponseWriter, request *htt
 		writeError(response, http.StatusNotFound, "user_not_found", "user not found")
 	case errors.Is(err, store.ErrStaleVersion):
 		writeError(response, http.StatusConflict, "stale_version", "user changed; reload before saving")
+	case errors.Is(err, store.ErrLastOwner):
+		writeError(response, http.StatusConflict, "last_owner", err.Error())
 	case errors.Is(err, store.ErrLastAdministrator):
 		writeError(response, http.StatusConflict, "last_administrator", err.Error())
 	case errors.Is(err, store.ErrSelfAccessChange):

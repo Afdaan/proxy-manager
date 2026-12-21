@@ -34,6 +34,10 @@ func (server Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/auth/me", server.authenticate(server.me))
 	mux.HandleFunc("POST /api/v1/auth/logout", server.authenticate(server.requireCSRF(server.logout)))
 	mux.HandleFunc("GET /api/v1/overview", server.authenticate(server.overview))
+	mux.HandleFunc("POST /api/v1/workspaces", server.authenticate(server.requireCSRF(server.createWorkspace)))
+	mux.HandleFunc("PUT /api/v1/workspaces/{workspaceID}", server.authenticate(server.requireCSRF(server.renameWorkspace)))
+	mux.HandleFunc("GET /api/v1/workspaces/{workspaceID}/members", server.authenticate(server.workspaceMembers))
+	mux.HandleFunc("PUT /api/v1/workspaces/{workspaceID}/members", server.authenticate(server.requireCSRF(server.setWorkspaceMember)))
 	mux.HandleFunc("GET /api/v1/applications", server.authenticate(server.applications))
 	mux.HandleFunc("GET /api/v1/proxy-hosts", server.authenticate(server.proxyHosts))
 	mux.HandleFunc("POST /api/v1/proxy-hosts", server.authenticate(server.requireCSRF(server.createProxyHost)))
@@ -86,7 +90,7 @@ func (server Server) overview(response http.ResponseWriter, request *http.Reques
 			{"id": "rate-limit", "name": "Rate limiting", "status": "renderer-ready"},
 			{"id": "waf", "name": "ModSecurity + OWASP CRS", "status": "renderer-ready"},
 			{"id": "geoip", "name": "GeoIP policies", "status": "renderer-ready"},
-			{"id": "rbac", "name": "Application RBAC", "status": "foundation"},
+			{"id": "rbac", "name": "Workspace RBAC", "status": "foundation"},
 		},
 	})
 }

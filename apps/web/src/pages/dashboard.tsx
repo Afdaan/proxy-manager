@@ -13,7 +13,7 @@ import {
   XCircle,
 } from 'lucide-react'
 
-import { APIError, createDeployment, getDeployments, getSystemOverview, type Deployment, type FeatureStatus } from '../api/client'
+import { APIError, createDeployment, getDeployments, getSystemOverview, type Deployment, type FeatureStatus, type User } from '../api/client'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
@@ -34,10 +34,12 @@ const fallbackFeatures: FeatureStatus[] = [
 
 export function DashboardPage() {
   const queryClient = useQueryClient()
+  const admin = queryClient.getQueryData<User>(['session'])?.platformAdmin
   const overviewQuery = useQuery({ queryKey: ['overview'], queryFn: getSystemOverview })
   const deploymentsQuery = useQuery({
     queryKey: ['deployments'],
     queryFn: getDeployments,
+    enabled: Boolean(admin),
     retry: false,
     refetchInterval: (query) => {
       const status = query.state.data?.[0]?.status
@@ -82,17 +84,19 @@ export function DashboardPage() {
         <Metric icon={Ban} label="Blocked today" value={overview.blockedToday} />
       </section>
 
-      <section className="grid gap-4 xl:grid-cols-[1.45fr_1fr]">
+      <section className={admin ? "grid gap-4 xl:grid-cols-[1.45fr_1fr]" : ""}>
         <RuntimeStatus agentStatus={overview.agentStatus} serverOnline={!overviewQuery.isError} />
-        <DeploymentPanel
-          agentOnline={overview.agentStatus === 'online'}
-          canDeploy={canDeploy}
-          error={retryMutation.error}
-          latest={latestDeployment}
-          loading={deploymentsQuery.isPending}
-          pending={retryMutation.isPending}
-          onRetry={() => retryMutation.mutate()}
-        />
+        {admin && (
+          <DeploymentPanel
+            agentOnline={overview.agentStatus === 'online'}
+            canDeploy={canDeploy}
+            error={retryMutation.error}
+            latest={latestDeployment}
+            loading={deploymentsQuery.isPending}
+            pending={retryMutation.isPending}
+            onRetry={() => retryMutation.mutate()}
+          />
+        )}
       </section>
 
       <Card>

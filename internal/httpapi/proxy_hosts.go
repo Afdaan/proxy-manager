@@ -189,6 +189,9 @@ func (server Server) deleteProxyHost(response http.ResponseWriter, request *http
 		writeJSON(response, http.StatusAccepted, map[string]any{"deployment": result.Deployment})
 		return
 	}
+	if !auth.Session.User.PlatformAdmin {
+		deployment.ErrorMessage = ""
+	}
 	status := http.StatusOK
 	if deployment.Status != "succeeded" {
 		status = http.StatusAccepted
@@ -285,6 +288,9 @@ func (server Server) writeReconciledProxyHost(response http.ResponseWriter, requ
 		return
 	}
 
+	if !request.Context().Value(authContextKey{}).(authContext).Session.User.PlatformAdmin {
+		deployment.ErrorMessage = ""
+	}
 	result.Deployment = deployment
 	switch deployment.Status {
 	case "succeeded":

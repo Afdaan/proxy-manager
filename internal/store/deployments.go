@@ -44,7 +44,7 @@ func (store *Store) CreateDeployment(ctx context.Context, userID string, params 
 	if err := lockGatewayMutation(ctx, transaction); err != nil {
 		return Deployment{}, model.GatewayConfig{}, err
 	}
-	allowed, err := hasDeploymentPermission(ctx, transaction, userID)
+	allowed, err := isPlatformAdministrator(ctx, transaction, userID)
 	if err != nil {
 		return Deployment{}, model.GatewayConfig{}, err
 	}
@@ -375,7 +375,7 @@ func deploymentFinished(status string) bool {
 }
 
 func (store *Store) ListDeployments(ctx context.Context, userID string, limit int) ([]Deployment, error) {
-	allowed, err := store.canDeploy(ctx, userID)
+	allowed, err := isPlatformAdministrator(ctx, store.Pool, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -566,38 +566,6 @@ func decodePolicies(site *model.Site, tlsPolicy, rateLimitPolicy, wafPolicy, geo
 	}
 	return nil
 }
-
-func hasDeploymentPermission(ctx context.Context, transaction pgx.Tx, userID string) (bool, error) {
-	var allowed bool
-	err := transaction.QueryRow(ctx, deploymentPermissionQuery, userID).Scan(&allowed)
-	if err != nil {
-		return false, fmt.Errorf("check deployment permission: %w", err)
-	}
-	return allowed, nil
-}
-
-func (store *Store) canDeploy(ctx context.Context, userID string) (bool, error) {
-	var allowed bool
-	if err := store.Pool.QueryRow(ctx, deploymentPermissionQuery, userID).Scan(&allowed); err != nil {
-		return false, fmt.Errorf("check deployment permission: %w", err)
-	}
-	return allowed, nil
-}
-
-const deploymentPermissionQuery = `
-	SELECT EXISTS (
-	    SELECT 1
-	    FROM user_platform_roles
-	    JOIN role_permissions ON role_permissions.role_id = user_platform_roles.role_id
-	    WHERE user_platform_roles.user_id = $1
-	      AND role_permissions.permission_name = 'platform.admin'
-	) OR EXISTS (
-	    SELECT 1
-	    FROM application_memberships
-	    JOIN role_permissions ON role_permissions.role_id = application_memberships.role_id
-	    WHERE application_memberships.user_id = $1
-	      AND role_permissions.permission_name IN ('proxy_hosts.write', 'deployments.write')
-	)`
 
 func shortIdentifier(identifier string) string {
 	identifier = strings.ReplaceAll(identifier, "-", "")

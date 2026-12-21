@@ -15,37 +15,46 @@ import {
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
+import { WorkspacePanel } from './workspace-panel'
 
 const newUserID = 'new'
 
 export function AccessPage() {
-  const queryClient = useQueryClient()
   const sessionQuery = useQuery({ queryKey: ['session'], queryFn: getCurrentUser })
+  const [showWorkspaces, setShowWorkspaces] = useState(false)
+  if (sessionQuery.isPending) return <AccessSkeleton />
+  if (sessionQuery.isError) return <ErrorState error={sessionQuery.error} retry={() => sessionQuery.refetch()} />
+
+  const admin = sessionQuery.data.platformAdmin
+  return (
+    <div className="page-enter space-y-5">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-3xl font-semibold tracking-tight">Access</h2>
+        {admin && (
+          <div className="flex gap-1 rounded-lg border bg-surface p-1">
+            <Button aria-pressed={!showWorkspaces} variant={showWorkspaces ? 'ghost' : 'primary'} onClick={() => setShowWorkspaces(false)}>Users</Button>
+            <Button aria-pressed={showWorkspaces} variant={showWorkspaces ? 'primary' : 'ghost'} onClick={() => setShowWorkspaces(true)}>Workspaces</Button>
+          </div>
+        )}
+      </header>
+      {admin && !showWorkspaces
+        ? <UserDirectory sessionUserID={sessionQuery.data.id} />
+        : <WorkspacePanel admin={admin} />}
+    </div>
+  )
+}
+
+function UserDirectory({ sessionUserID }: { sessionUserID: string }) {
+  const queryClient = useQueryClient()
   const accessQuery = useQuery({
-    queryKey: ['access-overview'],
+    queryKey: ['access-overview', sessionUserID],
     queryFn: getAccessOverview,
-    enabled: sessionQuery.data?.platformAdmin === true,
   })
   const [selectedUserID, setSelectedUserID] = useState<string>(newUserID)
   const [selectedApplicationID, setSelectedApplicationID] = useState('')
 
   const selectedUser = accessQuery.data?.users.find((user) => user.id === selectedUserID)
-  const refresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: ['access-overview'] })
-  }
 
-  if (sessionQuery.isPending) {
-    return <AccessSkeleton />
-  }
-  if (!sessionQuery.data?.platformAdmin) {
-    return (
-      <Card className="page-enter p-8">
-        <Shield className="size-8 text-muted" />
-        <h2 className="mt-5 text-2xl font-semibold tracking-[-0.03em]">Platform administrator only</h2>
-        <p className="mt-2 max-w-xl text-sm leading-6 text-muted">Application roles control gateway access. User provisioning and platform administration stay restricted.</p>
-      </Card>
-    )
-  }
   if (accessQuery.isPending) {
     return <AccessSkeleton />
   }
@@ -62,9 +71,8 @@ export function AccessPage() {
     <div className="page-enter space-y-6">
       <header className="flex flex-col justify-between gap-4 border-b pb-6 md:flex-row md:items-end">
         <div>
-          <p className="font-mono text-[10px] font-bold tracking-[0.18em] text-muted uppercase">Identity and access</p>
-          <h2 className="mt-2 text-3xl font-semibold tracking-[-0.04em]">Users, roles, accountability.</h2>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">Platform admins provision accounts. Application roles limit what each person can view or change.</p>
+          <h3 className="font-semibold">User accounts</h3>
+          <p className="mt-1 text-sm text-muted">Manage identities here. Change member roles in Workspaces.</p>
         </div>
         <Button onClick={() => setSelectedUserID(newUserID)} variant="primary">
           <Plus className="size-4" /> Add user
@@ -85,7 +93,7 @@ export function AccessPage() {
               <p className="mt-1 text-xs text-muted">Select an account to change access.</p>
             </div>
             <label className="text-xs font-bold text-muted">
-              Application
+              Workspace
               <select className="field mt-1 min-w-52 text-sm font-medium text-foreground" onChange={(event) => setSelectedApplicationID(event.target.value)} value={activeApplicationID}>
                 {overview.applications.map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}
               </select>
@@ -109,7 +117,7 @@ export function AccessPage() {
                     </span>
                     <span className="mt-1 block truncate font-mono text-[11px] text-muted">{user.email}</span>
                   </span>
-                  <span className="text-xs font-semibold text-muted">{membership?.roleName ?? 'No access'}</span>
+                  <span className="text-xs font-semibold text-muted">{membership?.roleName ?? (user.platformAdmin ? 'Platform admin' : 'No access')}</span>
                   <Badge tone={user.enabled ? 'success' : 'danger'}>{user.enabled ? 'Enabled' : 'Disabled'}</Badge>
                 </button>
               )
@@ -121,11 +129,11 @@ export function AccessPage() {
           applicationID={activeApplicationID}
           key={`${selectedUser?.id ?? newUserID}-${selectedUser?.version ?? 0}-${activeApplicationID}`}
           onSaved={async (userID) => {
-            await refresh()
+            await queryClient.invalidateQueries()
             setSelectedUserID(userID)
           }}
           overview={overview}
-          sessionUserID={sessionQuery.data.id}
+          sessionUserID={sessionUserID}
           user={selectedUser}
         />
       </div>
@@ -143,35 +151,23 @@ function UserEditor({ applicationID, onSaved, overview, sessionUserID, user }: {
   sessionUserID: string
   user?: ManagedUser
 }) {
-  const currentMembership = user?.memberships.find((membership) => membership.applicationId === applicationID)
   const [displayName, setDisplayName] = useState(user?.displayName ?? '')
   const [email, setEmail] = useState(user?.email ?? '')
   const [password, setPassword] = useState('')
-  const [roleID, setRoleID] = useState(currentMembership?.roleId ?? '')
+  const [roleID, setRoleID] = useState('')
   const [platformAdmin, setPlatformAdmin] = useState(user?.platformAdmin ?? false)
   const [enabled, setEnabled] = useState(user?.enabled ?? true)
   const isCurrentUser = user?.id === sessionUserID
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const memberships = user ? [...user.memberships] : []
-      const existingIndex = memberships.findIndex((membership) => membership.applicationId === applicationID)
-      if (existingIndex >= 0) {
-        memberships.splice(existingIndex, 1)
-      }
-      if (applicationID && roleID) {
-        memberships.push({ applicationId: applicationID, applicationName: '', roleId: roleID, roleName: '' })
-      }
-      const input = {
-        displayName,
-        email,
-        platformAdmin,
-        memberships: memberships.map(({ applicationId, roleId }) => ({ applicationId, roleId })),
-      }
+      const input = { displayName, email, platformAdmin }
       if (!user) {
-        return createManagedUser({ ...input, password })
+        const memberships = applicationID && roleID ? [{ applicationId: applicationID, roleId: roleID }] : []
+        return createManagedUser({ ...input, password, memberships })
       }
-      return updateManagedUser(user.id, { ...input, enabled, version: user.version })
+      const memberships = user.memberships.map(({ applicationId, roleId }) => ({ applicationId, roleId }))
+      return updateManagedUser(user.id, { ...input, enabled, memberships, version: user.version })
     },
     onSuccess: async (savedUser) => onSaved(savedUser.id),
   })
@@ -206,15 +202,17 @@ function UserEditor({ applicationID, onSaved, overview, sessionUserID, user }: {
           <Field label={user ? 'New password' : 'Temporary password'} hint={user ? 'Leave empty unless resetting the password.' : '12 to 72 characters. User should rotate it after sign-in.'}>
             <input autoComplete="new-password" className="field" minLength={12} onChange={(event) => setPassword(event.target.value)} required={!user} type="password" value={password} />
           </Field>
-          <Field label="Application role" hint="No access removes this application from the account.">
-            <select className="field" onChange={(event) => setRoleID(event.target.value)} value={roleID}>
-              <option value="">No access</option>
-              {overview.roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
-            </select>
-          </Field>
+          {!user && applicationID && (
+            <Field label={`Initial role in ${overview.applications.find((app) => app.id === applicationID)?.name}`}>
+              <select className="field" onChange={(event) => setRoleID(event.target.value)} value={roleID}>
+                <option value="">No access</option>
+                {overview.roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
+              </select>
+            </Field>
+          )}
           <label className="flex items-start gap-3 rounded-lg border bg-background p-3">
             <input checked={platformAdmin} className="mt-1 size-4 accent-accent" disabled={isCurrentUser} onChange={(event) => setPlatformAdmin(event.target.checked)} type="checkbox" />
-            <span><span className="block text-sm font-semibold">Platform administrator</span><span className="mt-1 block text-xs leading-5 text-muted">Manage every application, user, and platform setting.</span></span>
+            <span><span className="block text-sm font-semibold">Platform administrator</span><span className="mt-1 block text-xs leading-5 text-muted">Manage every workspace, user, and platform setting.</span></span>
           </label>
           {user && (
             <label className="flex items-start gap-3 rounded-lg border bg-background p-3">
@@ -257,7 +255,7 @@ function AuditTrail({ logs }: { logs: AccessOverview['auditLogs'] }) {
 function RolePolicy({ roles }: { roles: AccessOverview['roles'] }) {
   return (
     <Card className="overflow-hidden">
-      <div className="border-b p-5"><h3 className="font-semibold">Application role policy</h3><p className="mt-1 text-xs text-muted">Role permissions come directly from the database policy.</p></div>
+      <div className="border-b p-5"><h3 className="font-semibold">Workspace role policy</h3><p className="mt-1 text-xs text-muted">Role permissions come directly from the database policy.</p></div>
       <div className="grid gap-px bg-border sm:grid-cols-2 xl:grid-cols-4">
         {roles.map((role) => (
           <div className="bg-surface p-5" key={role.id}>

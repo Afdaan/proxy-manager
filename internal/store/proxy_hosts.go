@@ -13,6 +13,8 @@ import (
 )
 
 type Application struct {
+	CanManageMembers  bool   `json:"canManageMembers"`
+	CanDelete         bool   `json:"canDelete"`
 	ID                string `json:"id"`
 	Name              string `json:"name"`
 	Slug              string `json:"slug"`
@@ -62,28 +64,28 @@ type CreateProxyHostResult struct {
 	Config     model.GatewayConfig
 }
 
+const visibleApplications = `
+ WITH viewer AS (
+    SELECT EXISTS (
+       SELECT 1 FROM user_platform_roles p JOIN role_permissions rp ON rp.role_id = p.role_id
+       WHERE p.user_id = $1 AND rp.permission_name = 'platform.admin'
+    ) AS admin
+ ), visible AS (
+    SELECT a.id, a.name, a.slug, viewer.admin,
+           viewer.admin OR bool_or(rp.permission_name = 'proxy_hosts.write') AS can_write,
+           viewer.admin OR bool_or(rp.permission_name = 'security.write') AS can_secure,
+           viewer.admin OR bool_or(rp.permission_name = 'members.write') AS can_manage,
+           viewer.admin OR bool_or(rp.permission_name = 'proxy_hosts.delete') AS can_delete
+    FROM applications a CROSS JOIN viewer
+    LEFT JOIN application_memberships m ON m.application_id = a.id AND m.user_id = $1
+    LEFT JOIN role_permissions rp ON rp.role_id = m.role_id
+    GROUP BY a.id, viewer.admin
+    HAVING viewer.admin OR bool_or(rp.permission_name = 'application.view')
+ )`
+
 func (store *Store) ListApplications(ctx context.Context, userID string) ([]Application, error) {
-	rows, err := store.Pool.Query(ctx, `
-		WITH viewer AS (
-		    SELECT EXISTS (
-		        SELECT 1 FROM user_platform_roles p
-		        JOIN role_permissions rp ON rp.role_id = p.role_id
-		        WHERE p.user_id = $1 AND rp.permission_name = 'platform.admin'
-		    ) AS admin
-		)
-		SELECT applications.id, applications.name, applications.slug,
-		       viewer.admin OR EXISTS (
-		           SELECT 1 FROM role_permissions
-		           WHERE role_id = m.role_id AND permission_name = 'proxy_hosts.write'
-		       ),
-		       viewer.admin OR EXISTS (
-		           SELECT 1 FROM role_permissions
-		           WHERE role_id = m.role_id AND permission_name = 'security.write'
-		       )
-		FROM applications CROSS JOIN viewer
-		LEFT JOIN application_memberships m ON m.application_id = applications.id AND m.user_id = $1
-		WHERE viewer.admin OR m.user_id IS NOT NULL
-		ORDER BY applications.name`, userID)
+	rows, err := store.Pool.Query(ctx, visibleApplications+`
+ SELECT id, name, slug, can_write, can_secure, can_manage, can_delete FROM visible ORDER BY name`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list applications: %w", err)
 	}
@@ -92,7 +94,7 @@ func (store *Store) ListApplications(ctx context.Context, userID string) ([]Appl
 	applications := make([]Application, 0)
 	for rows.Next() {
 		var application Application
-		if err := rows.Scan(&application.ID, &application.Name, &application.Slug, &application.CanWrite, &application.CanManageSecurity); err != nil {
+		if err := rows.Scan(&application.ID, &application.Name, &application.Slug, &application.CanWrite, &application.CanManageSecurity, &application.CanManageMembers, &application.CanDelete); err != nil {
 			return nil, fmt.Errorf("scan application: %w", err)
 		}
 		applications = append(applications, application)
@@ -104,7 +106,7 @@ func (store *Store) ListApplications(ctx context.Context, userID string) ([]Appl
 }
 
 func (store *Store) ListProxyHosts(ctx context.Context, userID string) ([]ProxyHost, error) {
-	rows, err := store.Pool.Query(ctx, `
+	rows, err := store.Pool.Query(ctx, visibleApplications+`
 		SELECT proxy_hosts.id,
 		       proxy_hosts.application_id,
 		       applications.name,
@@ -128,30 +130,24 @@ func (store *Store) ListProxyHosts(ctx context.Context, userID string) ([]ProxyH
 		           ELSE 'applying'
 		       END,
 		       CASE
-		           WHEN (proxy_hosts.desired_generation = 0
+		           WHEN applications.admin AND (proxy_hosts.desired_generation = 0
 		                 OR gateway_state.active_generation IS NULL
 		                 OR proxy_hosts.desired_generation > gateway_state.active_generation)
 		                AND latest_deployment.status IN ('failed', 'retrying')
 		               THEN COALESCE(latest_deployment.error_message, '')
 		           ELSE ''
 		       END,
-		       EXISTS (
-		           SELECT 1
-		           FROM application_memberships memberships
-		           JOIN role_permissions ON role_permissions.role_id = memberships.role_id
-		           WHERE memberships.application_id = proxy_hosts.application_id
-		             AND memberships.user_id = $1
-		             AND role_permissions.permission_name = 'proxy_hosts.write'
-		       ) OR EXISTS (
-		           SELECT 1
-		           FROM user_platform_roles platform_roles
-		           JOIN role_permissions ON role_permissions.role_id = platform_roles.role_id
-		           WHERE platform_roles.user_id = $1
-		             AND role_permissions.permission_name = 'platform.admin'
-		       ),
+		       applications.can_write AND (applications.can_secure OR (
+		           COALESCE(proxy_hosts.tls_policy->>'mode', 'off') = 'off'
+		           AND COALESCE(proxy_hosts.waf_policy->>'mode', 'off') = 'off'
+		           AND COALESCE(proxy_hosts.geo_policy->>'mode', 'off') = 'off'
+		           AND NOT COALESCE((proxy_hosts.rate_limit_policy->>'enabled')::boolean, false)
+		           AND COALESCE(jsonb_array_length(proxy_hosts.access_policy->'allowedCidrs'), 0) = 0
+		           AND COALESCE(jsonb_array_length(proxy_hosts.access_policy->'deniedCidrs'), 0) = 0
+		       )),
 		       proxy_hosts.version
 		FROM proxy_hosts
-		JOIN applications ON applications.id = proxy_hosts.application_id
+		JOIN visible applications ON applications.id = proxy_hosts.application_id
 		CROSS JOIN gateway_state
 		LEFT JOIN LATERAL (
 		    SELECT deployment_runs.status, deployment_runs.error_message
@@ -166,16 +162,6 @@ func (store *Store) ListProxyHosts(ctx context.Context, userID string) ([]ProxyH
 		    ORDER BY backup ASC, position, created_at, id
 		    LIMIT 1
 		) upstreams ON true
-		WHERE EXISTS (
-		    SELECT 1 FROM application_memberships
-		    WHERE application_id = proxy_hosts.application_id AND user_id = $1
-		) OR EXISTS (
-		    SELECT 1
-		    FROM user_platform_roles
-		    JOIN role_permissions ON role_permissions.role_id = user_platform_roles.role_id
-		    WHERE user_platform_roles.user_id = $1
-		      AND role_permissions.permission_name = 'platform.admin'
-		)
 		ORDER BY proxy_hosts.primary_domain`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list proxy hosts: %w", err)
@@ -269,7 +255,7 @@ func (store *Store) CreateProxyHost(ctx context.Context, userID string, params C
 		return CreateProxyHostResult{}, ErrForbidden
 	}
 
-	if params.Access != nil {
+	if params.Access != nil || site.RateLimit.Enabled || site.WAF.Mode != "off" || !site.SecurityHeaders {
 		if err := requireSecurityWrite(ctx, transaction, userID, params.ApplicationID); err != nil {
 			return CreateProxyHostResult{}, err
 		}
@@ -433,20 +419,11 @@ type Overview struct {
 
 func (store *Store) Overview(ctx context.Context, userID string) (Overview, error) {
 	var overview Overview
-	err := store.Pool.QueryRow(ctx, `
+	err := store.Pool.QueryRow(ctx, visibleApplications+`
 		SELECT COUNT(*),
 		       COUNT(*) FILTER (WHERE COALESCE(proxy_hosts.tls_policy->>'mode', 'off') <> 'off')
 		FROM proxy_hosts
-		WHERE EXISTS (
-		    SELECT 1 FROM application_memberships
-		    WHERE application_id = proxy_hosts.application_id AND user_id = $1
-		) OR EXISTS (
-		    SELECT 1
-		    FROM user_platform_roles
-		    JOIN role_permissions ON role_permissions.role_id = user_platform_roles.role_id
-		    WHERE user_platform_roles.user_id = $1
-		      AND role_permissions.permission_name = 'platform.admin'
-		)`, userID).Scan(&overview.ProxyHosts, &overview.Certificates)
+		JOIN visible ON visible.id = proxy_hosts.application_id`, userID).Scan(&overview.ProxyHosts, &overview.Certificates)
 	if err != nil {
 		return Overview{}, fmt.Errorf("read overview: %w", err)
 	}

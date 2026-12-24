@@ -108,22 +108,19 @@ export function DashboardPage() {
   return (
     <div className="page-enter space-y-6">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-2xl font-semibold tracking-[-0.03em] sm:text-3xl">
-            {workspaceId ? applications[0].name : 'All Workspaces'}
-          </h2>
-          {overviewQuery.isPending ? (
-            <Skeleton className="h-5 w-24" />
-          ) : (
-            <Badge tone={overview.agentStatus === 'online' ? 'success' : 'warning'}>
-              Gateway {overview.agentStatus}
-            </Badge>
-          )}
-        </div>
+        <h2 className="text-2xl font-semibold tracking-[-0.03em] sm:text-3xl">
+          {workspaceId ? applications[0].name : 'All Workspaces'}
+        </h2>
         <Link className={buttonVariants({ variant: 'primary' })} to="/proxy-hosts">
           <Network className="size-4" /> Proxy hosts
         </Link>
       </header>
+
+      {!overviewQuery.isPending && !overviewQuery.isError && overview.agentStatus === 'offline' && (
+        <Alert variant="warning">
+          Gateway agent is offline. Saved changes will wait until the agent reconnects.
+        </Alert>
+      )}
 
       {overviewQuery.isError && (
         <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-3">

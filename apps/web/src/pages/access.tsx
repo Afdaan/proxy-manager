@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, KeyRound, Plus, RefreshCw, Shield, UserRound, UsersRound } from 'lucide-react'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { ArrowRight, KeyRound, Pencil, Plus, RefreshCw, Search, Shield, X } from 'lucide-react'
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 
 import {
   APIError,
@@ -13,10 +13,12 @@ import {
   type ManagedUser,
 } from '../api/client'
 import { Alert } from '../components/ui/alert'
+import { Avatar, AvatarFallback } from '../components/ui/avatar'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
 import { Checkbox } from '../components/ui/checkbox'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog'
 import { Empty } from '../components/ui/empty'
 import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
@@ -25,14 +27,17 @@ import { Skeleton } from '../components/ui/skeleton'
 import { Spinner } from '../components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
+import { Tooltip, TooltipProvider } from '../components/ui/tooltip'
+import { cn } from '../lib/utils'
 import { WorkspacePanel } from './workspace-panel'
 
-const newUserID = 'new'
-const noRoleValue = '__none__'
+const noneValue = '__none__'
+type AccessTab = 'users' | 'workspaces' | 'audit'
 
 export function AccessPage() {
   const sessionQuery = useQuery({ queryKey: ['session'], queryFn: getCurrentUser })
-  const [tab, setTab] = useState<'users' | 'workspaces'>('users')
+  const [tab, setTab] = useState<AccessTab>('users')
+
   if (sessionQuery.isPending) return <AccessSkeleton />
   if (sessionQuery.isError) return <ErrorState error={sessionQuery.error} retry={() => void sessionQuery.refetch()} />
 
@@ -41,8 +46,7 @@ export function AccessPage() {
     return (
       <div className="page-enter space-y-5">
         <header>
-          <h2 className="text-3xl font-semibold tracking-[-0.04em]">Access</h2>
-          <p className="mt-1 text-sm text-muted">Manage members and roles for your workspaces.</p>
+          <h2 className="text-2xl font-semibold tracking-[-0.03em] sm:text-3xl">Access</h2>
         </header>
         <WorkspacePanel userId={sessionQuery.data.id} admin={false} />
       </div>
@@ -50,297 +54,538 @@ export function AccessPage() {
   }
 
   return (
-    <Tabs value={tab} onValueChange={(value) => setTab(value as 'users' | 'workspaces')} className="page-enter">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-3xl font-semibold tracking-[-0.04em]">Access</h2>
-          <p className="mt-1 text-sm text-muted">Manage accounts, workspace memberships, and publishing policies.</p>
-        </div>
+    <Tabs value={tab} onValueChange={(value) => setTab(value as AccessTab)} className="page-enter">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <h2 className="text-2xl font-semibold tracking-[-0.03em] sm:text-3xl">Access</h2>
         <TabsList>
           <TabsTrigger value="users">Users</TabsTrigger>
           <TabsTrigger value="workspaces">Workspaces</TabsTrigger>
+          <TabsTrigger value="audit">Audit &amp; roles</TabsTrigger>
         </TabsList>
       </header>
       <TabsContent value="users">
-        <UserDirectory sessionUserID={sessionQuery.data.id} />
+        <UsersTab onOpenWorkspaces={() => setTab('workspaces')} sessionUserID={sessionQuery.data.id} />
       </TabsContent>
       <TabsContent value="workspaces">
         <WorkspacePanel userId={sessionQuery.data.id} admin />
+      </TabsContent>
+      <TabsContent value="audit">
+        <AuditAndRolesTab sessionUserID={sessionQuery.data.id} />
       </TabsContent>
     </Tabs>
   )
 }
 
-function UserDirectory({ sessionUserID }: { sessionUserID: string }) {
+function UsersTab({ onOpenWorkspaces, sessionUserID }: { onOpenWorkspaces: () => void; sessionUserID: string }) {
   const queryClient = useQueryClient()
   const accessQuery = useQuery({
     queryKey: ['access-overview', sessionUserID],
     queryFn: getAccessOverview,
   })
-  const [selectedUserID, setSelectedUserID] = useState<string>(newUserID)
-  const [selectedApplicationID, setSelectedApplicationID] = useState('')
+  const [search, setSearch] = useState('')
+  const [dialogMode, setDialogMode] = useState<'create' | string | null>(null)
+  const [banner, setBanner] = useState('')
 
-  const selectedUser = accessQuery.data?.users.find((user) => user.id === selectedUserID)
+  const users = accessQuery.data?.users
+  const filteredUsers = useMemo(() => {
+    const rows = users ?? []
+    const query = search.trim().toLowerCase()
+    if (!query) return rows
+    return rows.filter((user) =>
+      [
+        user.displayName,
+        user.email,
+        user.platformAdmin ? 'admin' : '',
+        ...user.memberships.flatMap((m) => [m.applicationName, m.roleName]),
+      ].some((value) => value.toLowerCase().includes(query)),
+    )
+  }, [users, search])
 
-  if (accessQuery.isPending) {
-    return <AccessSkeleton />
-  }
-  if (accessQuery.isError) {
-    return <ErrorState error={accessQuery.error} retry={() => void accessQuery.refetch()} />
-  }
+  if (accessQuery.isPending) return <AccessSkeleton />
+  if (accessQuery.isError) return <ErrorState error={accessQuery.error} retry={() => void accessQuery.refetch()} />
 
   const overview = accessQuery.data
-  const activeApplicationID = selectedApplicationID || overview.applications[0]?.id || ''
-  const activeUsers = overview.users.filter((user) => user.enabled).length
-  const administrators = overview.users.filter((user) => user.platformAdmin && user.enabled).length
+  const activeCount = overview.users.filter((user) => user.enabled).length
+  const disabledCount = overview.users.length - activeCount
+  const adminCount = overview.users.filter((user) => user.platformAdmin && user.enabled).length
+  const editingUser = dialogMode && dialogMode !== 'create'
+    ? overview.users.find((user) => user.id === dialogMode)
+    : undefined
 
   return (
-    <div className="page-enter space-y-6">
-      <section className="grid gap-3 sm:grid-cols-3">
-        <Metric icon={UsersRound} label="Total users" value={overview.users.length} />
-        <Metric icon={Check} label="Enabled" value={activeUsers} />
-        <Metric icon={Shield} label="Platform admins" value={administrators} />
-      </section>
+    <div className="space-y-5">
+      <Card className="grid divide-y sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
+        <StatCell label="Total users" value={overview.users.length} />
+        <StatCell className="sm:border-l lg:border-l-0" label="Active" value={activeCount} />
+        <StatCell className="sm:border-t lg:border-t-0" label="Disabled" value={disabledCount} />
+        <StatCell className="sm:border-t sm:border-l lg:border-t-0 lg:border-l-0" label="Platform admins" value={adminCount} />
+      </Card>
 
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,0.65fr)]">
-        <Card className="overflow-hidden">
-          <div className="flex flex-col justify-between gap-3 border-b p-5 sm:flex-row sm:items-center">
-            <div>
-              <h3 className="font-bold">Directory</h3>
-              <p className="mt-1 text-xs text-muted">Select an account to edit details. Change workspace roles in Workspaces.</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {overview.applications.length > 0 && (
-                <Select
-                  className="min-w-44 sm:w-52"
-                  label="Preview role in workspace"
-                  onValueChange={setSelectedApplicationID}
-                  value={activeApplicationID}
-                >
-                  {overview.applications.map((application) => (
-                    <SelectItem key={application.id} value={application.id}>{application.name}</SelectItem>
-                  ))}
-                </Select>
-              )}
-              <Button onClick={() => setSelectedUserID(newUserID)} variant="primary">
-                <Plus className="size-4" /> Add user
+      {banner && (
+        <Alert className="flex items-center justify-between gap-3" role="status" variant="success">
+          <span>{banner}</span>
+          <Button aria-label="Dismiss notification" onClick={() => setBanner('')} size="icon" variant="ghost">
+            <X className="size-4" />
+          </Button>
+        </Alert>
+      )}
+
+      <Card className="overflow-hidden">
+        <div className="flex flex-wrap items-center gap-3 border-b px-5 py-3">
+          <div className="flex min-w-44 flex-1 items-center gap-2.5 rounded-md px-1 focus-within:ring-2 focus-within:ring-accent/30">
+            <Search className="size-4 shrink-0 text-muted" />
+            <Input
+              aria-label="Search users"
+              className="h-8 flex-1 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search name, email, or workspace…"
+              value={search}
+            />
+            {search && (
+              <Button aria-label="Clear search" className="size-6 px-0" onClick={() => setSearch('')} variant="ghost">
+                <X className="size-4" />
               </Button>
-            </div>
+            )}
           </div>
-          <Table aria-label="User directory">
-            <TableHeader className="bg-background/60">
-              <TableRow>
-                <TableHead className="pl-5">Account</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead className="pr-5 text-right">Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {overview.users.map((user) => {
-                const membership = user.memberships.find((item) => item.applicationId === activeApplicationID)
-                const selected = user.id === selectedUserID
-                return (
-                  <TableRow
-                    className={`cursor-pointer border-l-2 ${selected ? 'border-l-accent bg-accent/5 hover:bg-accent/10' : 'border-l-transparent'}`}
-                    data-state={selected ? 'selected' : undefined}
-                    key={user.id}
-                    onClick={() => setSelectedUserID(user.id)}
-                  >
-                    <TableCell className="pl-5">
-                      <Button
-                        className="h-auto w-full flex-col items-start gap-0.5 p-0 text-left font-normal text-foreground hover:bg-transparent"
-                        onClick={() => setSelectedUserID(user.id)}
-                        type="button"
-                        variant="ghost"
-                      >
-                        <span className="flex items-center gap-2">
-                          <span className="truncate font-semibold">{user.displayName}</span>
-                          {user.platformAdmin && <Shield className="size-3.5 shrink-0 text-emerald-700 dark:text-emerald-300" aria-label="Platform administrator" />}
-                        </span>
-                        <span className="block truncate font-mono text-[11px] text-muted">{user.email}</span>
-                      </Button>
+          <span className="text-xs font-medium text-muted tabular-nums">
+            {filteredUsers.length} {filteredUsers.length === 1 ? 'user' : 'users'}
+          </span>
+          <Button onClick={() => { setBanner(''); setDialogMode('create') }} size="sm" variant="primary">
+            <Plus className="size-3.5" /> Add user
+          </Button>
+        </div>
+
+        {filteredUsers.length === 0 ? (
+          <Empty className="min-h-48 text-sm">
+            <p className="text-muted">No users match your search.</p>
+            <Button onClick={() => setSearch('')} size="sm">Clear search</Button>
+          </Empty>
+        ) : (
+          <TooltipProvider delayDuration={350}>
+            <Table aria-label="User directory">
+              <TableHeader className="bg-background/50">
+                <TableRow>
+                  <TableHead className="pl-5">User</TableHead>
+                  <TableHead className="hidden md:table-cell">Workspaces</TableHead>
+                  <TableHead className="w-28">Status</TableHead>
+                  <TableHead className="w-16 pr-5 text-right"><span className="sr-only">Edit</span></TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredUsers.map((user) => (
+                  <TableRow key={user.id}>
+                    <TableCell className={`pl-5 ${user.enabled ? '' : 'opacity-65'}`}>
+                      <div className="flex items-center gap-3">
+                        <Avatar className="size-8">
+                          <AvatarFallback>{initials(user.displayName)}</AvatarFallback>
+                        </Avatar>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="truncate font-semibold">{user.displayName}</p>
+                            {user.id === sessionUserID && <Badge>You</Badge>}
+                            {user.platformAdmin && (
+                              <Badge>
+                                <Shield className="size-3" /> Admin
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="truncate font-mono text-xs text-muted">{user.email}</p>
+                        </div>
+                      </div>
                     </TableCell>
-                    <TableCell className="text-xs font-semibold text-muted">
-                      {membership?.roleName ?? (user.platformAdmin ? 'Platform admin' : 'No access')}
+                    <TableCell className="hidden md:table-cell">
+                      {user.memberships.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {user.memberships.map((membership) => (
+                            <Badge key={membership.applicationId}>
+                              {membership.applicationName}: {membership.roleName}
+                            </Badge>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted">
+                          {user.platformAdmin ? 'All workspaces (platform admin)' : 'No workspace access'}
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {user.enabled ? (
+                        <span className="text-xs font-medium text-muted">Active</span>
+                      ) : (
+                        <Badge tone="danger">Disabled</Badge>
+                      )}
                     </TableCell>
                     <TableCell className="pr-5 text-right">
-                      <Badge tone={user.enabled ? 'success' : 'danger'}>{user.enabled ? 'Enabled' : 'Disabled'}</Badge>
+                      <Tooltip content="Edit user">
+                        <Button
+                          aria-label={`Edit ${user.displayName}`}
+                          onClick={() => { setBanner(''); setDialogMode(user.id) }}
+                          size="icon"
+                          variant="ghost"
+                        >
+                          <Pencil className="size-4" />
+                        </Button>
+                      </Tooltip>
                     </TableCell>
                   </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-        </Card>
+                ))}
+              </TableBody>
+            </Table>
+          </TooltipProvider>
+        )}
+      </Card>
 
-        <UserEditor
-          applicationID={activeApplicationID}
-          key={`${selectedUser?.id ?? newUserID}-${selectedUser?.version ?? 0}-${activeApplicationID}`}
-          onSaved={async (userID) => {
+      {dialogMode === 'create' && (
+        <UserDialog
+          onClose={() => setDialogMode(null)}
+          onOpenWorkspaces={() => { setDialogMode(null); onOpenWorkspaces() }}
+          onSaved={async (message) => {
             await queryClient.invalidateQueries()
-            setSelectedUserID(userID)
+            setDialogMode(null)
+            setBanner(message)
           }}
           overview={overview}
           sessionUserID={sessionUserID}
-          user={selectedUser}
         />
-      </div>
+      )}
 
-      <RolePolicy roles={overview.roles} />
-      <AuditTrail logs={overview.auditLogs} />
+      {editingUser && (
+        <UserDialog
+          key={`${editingUser.id}-${editingUser.version}`}
+          onClose={() => setDialogMode(null)}
+          onOpenWorkspaces={() => { setDialogMode(null); onOpenWorkspaces() }}
+          onSaved={async (message) => {
+            await queryClient.invalidateQueries()
+            setDialogMode(null)
+            setBanner(message)
+          }}
+          overview={overview}
+          sessionUserID={sessionUserID}
+          user={editingUser}
+        />
+      )}
     </div>
   )
 }
 
-function UserEditor({ applicationID, onSaved, overview, sessionUserID, user }: {
-  applicationID: string
-  onSaved: (userID: string) => Promise<void>
+function UserDialog({
+  onClose,
+  onOpenWorkspaces,
+  onSaved,
+  overview,
+  sessionUserID,
+  user,
+}: {
+  onClose: () => void
+  onOpenWorkspaces: () => void
+  onSaved: (message: string) => Promise<void>
   overview: AccessOverview
   sessionUserID: string
   user?: ManagedUser
 }) {
   const [displayName, setDisplayName] = useState(user?.displayName ?? '')
   const [email, setEmail] = useState(user?.email ?? '')
-  const [password, setPassword] = useState('')
-  const [roleID, setRoleID] = useState(noRoleValue)
+  const [tempPassword, setTempPassword] = useState('')
+  const [resetPassword, setResetPassword] = useState('')
+  const [workspaceID, setWorkspaceID] = useState(noneValue)
+  const [roleID, setRoleID] = useState(noneValue)
   const [platformAdmin, setPlatformAdmin] = useState(user?.platformAdmin ?? false)
   const [enabled, setEnabled] = useState(user?.enabled ?? true)
-  const [notice, setNotice] = useState('')
   const isCurrentUser = user?.id === sessionUserID
+
+  const dirty = !user
+    || displayName.trim() !== user.displayName
+    || email.trim() !== user.email
+    || platformAdmin !== user.platformAdmin
+    || enabled !== user.enabled
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const input = { displayName, email, platformAdmin }
+      const input = { displayName: displayName.trim(), email: email.trim(), platformAdmin }
       if (!user) {
-        const memberships = applicationID && roleID !== noRoleValue ? [{ applicationId: applicationID, roleId: roleID }] : []
-        return createManagedUser({ ...input, password, memberships })
+        const memberships = workspaceID !== noneValue && roleID !== noneValue
+          ? [{ applicationId: workspaceID, roleId: roleID }]
+          : []
+        return createManagedUser({ ...input, password: tempPassword, memberships })
       }
       const memberships = user.memberships.map(({ applicationId, roleId }) => ({ applicationId, roleId }))
       return updateManagedUser(user.id, { ...input, enabled, memberships, version: user.version })
     },
     onSuccess: async (savedUser) => {
-      setNotice(user ? 'Account updated.' : 'Account created.')
-      await onSaved(savedUser.id)
+      await onSaved(user ? `Updated ${savedUser.displayName}.` : `Created account for ${savedUser.displayName}.`)
     },
   })
+
   const passwordMutation = useMutation({
-    mutationFn: () => resetManagedUserPassword(user?.id ?? '', password),
+    mutationFn: () => resetManagedUserPassword(user?.id ?? '', resetPassword),
     onSuccess: async () => {
-      setPassword('')
-      setNotice('Password reset.')
-      if (user) await onSaved(user.id)
+      setResetPassword('')
+      await onSaved(`Password reset for ${user?.displayName ?? 'user'}.`)
     },
   })
 
   const busy = saveMutation.isPending || passwordMutation.isPending
 
-  const submit = (event: FormEvent) => {
+  function submitProfile(event: FormEvent) {
     event.preventDefault()
-    setNotice('')
+    if (busy) return
     saveMutation.mutate()
   }
 
+  function submitPassword(event: FormEvent) {
+    event.preventDefault()
+    if (busy || resetPassword.length < 12) return
+    passwordMutation.mutate()
+  }
+
   return (
-    <Card className="xl:sticky xl:top-20">
-      <form onSubmit={submit}>
-        <div className="border-b p-5">
-          <div className="flex items-center gap-3">
-            <div className="grid size-10 shrink-0 place-items-center rounded-lg border bg-background text-muted">
-              <UserRound className="size-5" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="font-bold">{user ? 'Edit account' : 'Provision account'}</h3>
-              <p className="mt-0.5 text-xs text-muted">{user ? `Version ${user.version}` : 'Temporary password required'}</p>
-            </div>
+    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
+      <DialogContent className="max-w-lg" onInteractOutside={(event) => event.preventDefault()}>
+        <header className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b bg-surface px-5 py-4">
+          <div className="min-w-0">
+            <DialogTitle className="text-base font-semibold tracking-tight">
+              {user ? `Edit ${user.displayName}` : 'Add user'}
+            </DialogTitle>
+            <DialogDescription className="mt-0.5 text-xs text-muted">
+              {user
+                ? 'Update profile details, platform role, or reset password.'
+                : 'Create a new account with a temporary password.'}
+            </DialogDescription>
           </div>
-        </div>
-        <div className="space-y-4 p-5">
-          <Field label="Display name">
-            <Input disabled={busy} maxLength={120} onChange={(event) => setDisplayName(event.target.value)} required value={displayName} />
-          </Field>
-          <Field label="Email address">
-            <Input autoComplete="off" disabled={busy} onChange={(event) => setEmail(event.target.value)} required type="email" value={email} />
-          </Field>
-          <Field
-            hint={user ? 'Leave empty unless resetting the password.' : '12 to 72 characters. User should rotate it after sign-in.'}
-            label={user ? 'New password' : 'Temporary password'}
-          >
-            <Input
-              autoComplete="new-password"
-              disabled={busy}
-              minLength={12}
-              onChange={(event) => setPassword(event.target.value)}
-              required={!user}
-              type="password"
-              value={password}
-            />
-          </Field>
-          {!user && applicationID && (
-            <Field label={`Initial role in ${overview.applications.find((app) => app.id === applicationID)?.name}`}>
-              <Select disabled={busy} onValueChange={setRoleID} value={roleID}>
-                <SelectItem value={noRoleValue}>No access</SelectItem>
-                {overview.roles.map((role) => <SelectItem key={role.id} value={role.id}>{role.name}</SelectItem>)}
-              </Select>
-            </Field>
-          )}
-          <Label className="flex items-start gap-3 rounded-lg border bg-background/60 p-3">
-            <Checkbox
-              checked={platformAdmin}
-              className="mt-0.5"
-              disabled={busy || isCurrentUser}
-              onCheckedChange={(checked) => setPlatformAdmin(checked === true)}
-            />
-            <span>
-              <span className="block text-sm font-semibold">Platform administrator</span>
-              <span className="mt-0.5 block text-xs font-normal leading-5 text-muted">Manage every workspace, user, and platform setting.</span>
-            </span>
-          </Label>
-          {user && (
-            <Label className="flex items-start gap-3 rounded-lg border bg-background/60 p-3">
+          <Button aria-label="Close dialog" disabled={busy} onClick={onClose} size="icon" variant="ghost">
+            <X className="size-4" />
+          </Button>
+        </header>
+
+        <form onSubmit={submitProfile}>
+          <div className="space-y-4 p-5">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Display name">
+                <Input
+                  disabled={busy}
+                  maxLength={120}
+                  onChange={(event) => setDisplayName(event.target.value)}
+                  placeholder="Rina Pratama"
+                  required
+                  value={displayName}
+                />
+              </Field>
+              <Field label="Email address">
+                <Input
+                  autoComplete="off"
+                  disabled={busy}
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="user@example.com"
+                  required
+                  type="email"
+                  value={email}
+                />
+              </Field>
+            </div>
+
+            {!user && (
+              <>
+                <Field hint="12 to 72 characters. The user should change it after signing in." label="Temporary password">
+                  <Input
+                    autoComplete="new-password"
+                    disabled={busy}
+                    minLength={12}
+                    onChange={(event) => setTempPassword(event.target.value)}
+                    required
+                    type="password"
+                    value={tempPassword}
+                  />
+                </Field>
+
+                {overview.applications.length > 0 && (
+                  <div className="grid gap-4 rounded-lg border bg-background/40 p-3.5 sm:grid-cols-2">
+                    <Field label="Initial workspace (optional)">
+                      <Select
+                        disabled={busy}
+                        label="Initial workspace"
+                        onValueChange={(value) => {
+                          setWorkspaceID(value)
+                          if (value === noneValue) setRoleID(noneValue)
+                        }}
+                        value={workspaceID}
+                      >
+                        <SelectItem value={noneValue}>None</SelectItem>
+                        {overview.applications.map((app) => (
+                          <SelectItem key={app.id} value={app.id}>{app.name}</SelectItem>
+                        ))}
+                      </Select>
+                    </Field>
+                    <div className={cn(workspaceID === noneValue && 'opacity-50')}>
+                      <Field label="Initial role">
+                        <Select
+                          disabled={busy || workspaceID === noneValue}
+                          label="Initial role"
+                          onValueChange={setRoleID}
+                          value={roleID}
+                        >
+                          <SelectItem value={noneValue}>No access</SelectItem>
+                          {overview.roles.map((role) => (
+                            <SelectItem key={role.id} value={role.id}>{role.name}</SelectItem>
+                          ))}
+                        </Select>
+                      </Field>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            <Label
+              className={cn(
+                'flex items-start gap-3 rounded-lg border p-3',
+                isCurrentUser ? 'border-dashed bg-background/25 opacity-55 select-none' : 'bg-background/50',
+              )}
+            >
               <Checkbox
-                checked={enabled}
+                checked={platformAdmin}
                 className="mt-0.5"
                 disabled={busy || isCurrentUser}
-                onCheckedChange={(checked) => setEnabled(checked === true)}
+                onCheckedChange={(checked) => setPlatformAdmin(checked === true)}
               />
               <span>
-                <span className="block text-sm font-semibold">Account enabled</span>
-                <span className="mt-0.5 block text-xs font-normal leading-5 text-muted">Disabling immediately revokes every active session.</span>
+                <span className="block text-sm font-semibold">Platform administrator</span>
+                <span className="mt-0.5 block text-xs font-normal leading-5 text-muted">
+                  {isCurrentUser
+                    ? 'You cannot remove your own platform administrator access.'
+                    : 'Manage every workspace, user account, and gateway setting.'}
+                </span>
               </span>
             </Label>
-          )}
-          {notice && <Alert variant="success" role="status">{notice}</Alert>}
-          <MutationError error={saveMutation.error ?? passwordMutation.error} />
-        </div>
-        <div className="flex flex-wrap justify-end gap-2 border-t p-4">
-          {user && (
-            <Button disabled={busy || password.length < 12} onClick={() => { setNotice(''); passwordMutation.mutate() }} type="button">
-              {passwordMutation.isPending ? <Spinner aria-hidden="true" /> : <KeyRound className="size-4" />}
-              {passwordMutation.isPending ? 'Resetting…' : 'Reset password'}
+
+            {user && (
+              <Label
+                className={cn(
+                  'flex items-start gap-3 rounded-lg border p-3',
+                  isCurrentUser ? 'border-dashed bg-background/25 opacity-55 select-none' : 'bg-background/50',
+                )}
+              >
+                <Checkbox
+                  checked={enabled}
+                  className="mt-0.5"
+                  disabled={busy || isCurrentUser}
+                  onCheckedChange={(checked) => setEnabled(checked === true)}
+                />
+                <span>
+                  <span className="block text-sm font-semibold">Account enabled</span>
+                  <span className="mt-0.5 block text-xs font-normal leading-5 text-muted">
+                    {isCurrentUser
+                      ? 'You cannot disable your own account.'
+                      : 'Disabling immediately revokes every active session.'}
+                  </span>
+                </span>
+              </Label>
+            )}
+
+            {user && (
+              <div className="rounded-lg border bg-background/40 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold">Workspace memberships</p>
+                  <Button className="h-auto px-0 text-xs" onClick={onOpenWorkspaces} type="button" variant="link">
+                    Manage in Workspaces <ArrowRight className="size-3" />
+                  </Button>
+                </div>
+                {user.memberships.length > 0 ? (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {user.memberships.map((m) => (
+                      <Badge key={m.applicationId}>{m.applicationName}: {m.roleName}</Badge>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-1.5 text-xs text-muted">
+                    {user.platformAdmin ? 'Has platform-wide access across all workspaces.' : 'Not assigned to any workspace.'}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {saveMutation.error && (
+              <Alert variant="destructive">
+                {saveMutation.error instanceof APIError ? saveMutation.error.message : 'Unable to save account.'}
+              </Alert>
+            )}
+          </div>
+
+          <div className="flex justify-end gap-2 border-t bg-surface px-5 py-4">
+            <Button disabled={busy} onClick={onClose} type="button">Cancel</Button>
+            <Button disabled={busy || !dirty} type="submit" variant="primary">
+              {saveMutation.isPending && <Spinner aria-hidden="true" />}
+              {saveMutation.isPending ? 'Saving…' : user ? 'Save changes' : 'Create user'}
             </Button>
-          )}
-          <Button disabled={busy} type="submit" variant="primary">
-            {saveMutation.isPending && <Spinner aria-hidden="true" />}
-            {saveMutation.isPending ? 'Saving…' : user ? 'Save changes' : 'Create user'}
-          </Button>
-        </div>
-      </form>
-    </Card>
+          </div>
+        </form>
+
+        {user && (
+          <form className="border-t bg-background/35 p-5" onSubmit={submitPassword}>
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <KeyRound className="size-4 text-muted" />
+              <span>Reset password</span>
+            </div>
+            <p className="mt-1 text-xs text-muted">
+              Set a new temporary password (minimum 12 characters). Existing profile changes above are not saved by this action.
+            </p>
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+              <Input
+                aria-label="New password"
+                autoComplete="new-password"
+                className="flex-1"
+                disabled={busy}
+                minLength={12}
+                onChange={(event) => setResetPassword(event.target.value)}
+                placeholder="New password (12+ characters)"
+                type="password"
+                value={resetPassword}
+              />
+              <Button disabled={busy || resetPassword.length < 12} type="submit">
+                {passwordMutation.isPending && <Spinner aria-hidden="true" />}
+                {passwordMutation.isPending ? 'Resetting…' : 'Reset password'}
+              </Button>
+            </div>
+            {passwordMutation.error && (
+              <Alert className="mt-3" variant="destructive">
+                {passwordMutation.error instanceof APIError ? passwordMutation.error.message : 'Unable to reset password.'}
+              </Alert>
+            )}
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function AuditAndRolesTab({ sessionUserID }: { sessionUserID: string }) {
+  const accessQuery = useQuery({
+    queryKey: ['access-overview', sessionUserID],
+    queryFn: getAccessOverview,
+  })
+
+  if (accessQuery.isPending) return <AccessSkeleton />
+  if (accessQuery.isError) return <ErrorState error={accessQuery.error} retry={() => void accessQuery.refetch()} />
+
+  return (
+    <div className="space-y-5">
+      <AuditTrail logs={accessQuery.data.auditLogs} />
+      <RolePolicy roles={accessQuery.data.roles} />
+    </div>
   )
 }
 
 function AuditTrail({ logs }: { logs: AccessOverview['auditLogs'] }) {
   return (
     <Card className="overflow-hidden">
-      <div className="border-b p-5">
-        <h3 className="font-bold">Recent audit trail</h3>
-        <p className="mt-1 text-xs text-muted">Latest control-plane changes across users and gateway configuration.</p>
+      <div className="border-b px-5 py-4">
+        <h3 className="text-sm font-semibold">Recent audit trail</h3>
+        <p className="mt-0.5 text-xs text-muted">Latest changes across user accounts, workspaces, and gateway configuration.</p>
       </div>
       {logs.length === 0 ? (
         <Empty className="min-h-40 text-sm text-muted">No audited changes yet.</Empty>
       ) : (
-        <Table className="min-w-[720px]">
-          <TableHeader className="bg-background/60">
+        <Table className="min-w-[680px]">
+          <TableHeader className="bg-background/50">
             <TableRow>
               <TableHead className="pl-5">Time</TableHead>
               <TableHead>Actor</TableHead>
@@ -351,10 +596,12 @@ function AuditTrail({ logs }: { logs: AccessOverview['auditLogs'] }) {
           <TableBody>
             {logs.map((log) => (
               <TableRow key={log.id}>
-                <TableCell className="pl-5 font-mono text-[11px] whitespace-nowrap text-muted tabular-nums">{formatDate(log.createdAt)}</TableCell>
+                <TableCell className="pl-5 font-mono text-xs whitespace-nowrap text-muted tabular-nums">
+                  {formatDate(log.createdAt)}
+                </TableCell>
                 <TableCell className="font-medium">{log.actorEmail}</TableCell>
                 <TableCell><Badge>{log.action.replaceAll('.', ' ')}</Badge></TableCell>
-                <TableCell className="pr-5 font-mono text-[11px] text-muted">{log.sourceIp || 'local'}</TableCell>
+                <TableCell className="pr-5 font-mono text-xs text-muted">{log.sourceIp || 'local'}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -367,14 +614,14 @@ function AuditTrail({ logs }: { logs: AccessOverview['auditLogs'] }) {
 function RolePolicy({ roles }: { roles: AccessOverview['roles'] }) {
   return (
     <Card className="overflow-hidden">
-      <div className="border-b p-5">
-        <h3 className="font-bold">Workspace role policy</h3>
-        <p className="mt-1 text-xs text-muted">Role permissions come directly from the database policy.</p>
+      <div className="border-b px-5 py-4">
+        <h3 className="text-sm font-semibold">Workspace role permissions</h3>
+        <p className="mt-0.5 text-xs text-muted">Reference of built-in permissions per workspace role.</p>
       </div>
       <div className="grid gap-px bg-border sm:grid-cols-2 xl:grid-cols-4">
         {roles.map((role) => (
           <div className="bg-surface p-5" key={role.id}>
-            <p className="font-semibold">{role.name}</p>
+            <p className="text-sm font-semibold">{role.name}</p>
             <div className="mt-3 flex flex-wrap gap-1.5">
               {role.permissions.map((permission) => <Badge key={permission}>{permission}</Badge>)}
             </div>
@@ -385,23 +632,18 @@ function RolePolicy({ roles }: { roles: AccessOverview['roles'] }) {
   )
 }
 
-function Metric({ icon: Icon, label, value }: { icon: typeof UsersRound; label: string; value: number }) {
+function StatCell({ className = '', label, value }: { className?: string; label: string; value: number }) {
   return (
-    <Card className="flex items-center justify-between p-5">
-      <div>
-        <p className="text-xs font-bold tracking-wide text-muted uppercase">{label}</p>
-        <p className="mt-3 text-3xl font-semibold tracking-[-0.04em] tabular-nums">{value}</p>
-      </div>
-      <div className="grid size-11 shrink-0 place-items-center rounded-lg border bg-background text-muted">
-        <Icon className="size-5" />
-      </div>
-    </Card>
+    <div className={`px-5 py-4 ${className}`}>
+      <p className="text-xs font-medium text-muted">{label}</p>
+      <p className="mt-1.5 text-2xl font-semibold tracking-[-0.03em] tabular-nums">{value}</p>
+    </div>
   )
 }
 
 function Field({ children, hint, label }: { children: ReactNode; hint?: string; label: string }) {
   return (
-    <Label className="grid gap-2 text-sm font-semibold">
+    <Label className="grid gap-1.5 text-sm font-semibold">
       <span>{label}</span>
       {children}
       {hint && <span className="text-xs font-normal leading-5 text-muted">{hint}</span>}
@@ -409,23 +651,13 @@ function Field({ children, hint, label }: { children: ReactNode; hint?: string; 
   )
 }
 
-function MutationError({ error }: { error: Error | null }) {
-  if (!error) return null
-  return (
-    <Alert variant="destructive">
-      {error instanceof APIError ? error.message : 'Unable to save account.'}
-    </Alert>
-  )
-}
-
 function ErrorState({ error, retry }: { error: Error; retry: () => void }) {
   const message = error instanceof APIError ? error.message : 'Unable to load access control.'
   return (
-    <Card className="page-enter p-8">
-      <h2 className="text-xl font-semibold">Access control unavailable</h2>
-      <p className="mt-2 text-sm text-danger">{message}</p>
-      <Button className="mt-5" onClick={retry}><RefreshCw className="size-4" /> Retry</Button>
-    </Card>
+    <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-3">
+      <span>{message}</span>
+      <Button onClick={retry} size="sm"><RefreshCw className="size-3.5" /> Retry</Button>
+    </Alert>
   )
 }
 
@@ -433,17 +665,17 @@ function AccessSkeleton() {
   return (
     <div className="space-y-5" role="status" aria-label="Loading access control">
       <span className="sr-only">Loading access control…</span>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Skeleton className="h-24 rounded-xl" />
-        <Skeleton className="h-24 rounded-xl" />
-        <Skeleton className="h-24 rounded-xl" />
-      </div>
-      <div className="grid gap-5 xl:grid-cols-[1.35fr_0.65fr]">
-        <Skeleton className="h-96 rounded-xl" />
-        <Skeleton className="h-96 rounded-xl" />
-      </div>
+      <Skeleton className="h-20 rounded-xl" />
+      <Skeleton className="h-80 rounded-xl" />
     </div>
   )
+}
+
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  if (!parts.length) return '?'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
 }
 
 function formatDate(value: string) {

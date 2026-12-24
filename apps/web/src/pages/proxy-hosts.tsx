@@ -591,7 +591,7 @@ function HostForm({
 }) {
   const disabled = Boolean(busy)
   const writableApps = useMemo(() => applications.filter((application) => application.canPublish), [applications])
-  const [selectedApp, setSelectedApp] = useState('')
+  const [selectedApp, setSelectedApp] = useState(() => (writableApps.length === 1 ? writableApps[0].id : ''))
   const { workspaceId } = useWorkspace()
   const applicationId = host?.applicationId ?? (workspaceId || selectedApp)
   const workspace = applications.find((app) => app.id === applicationId)
@@ -787,6 +787,32 @@ function HostForm({
       <form onSubmit={submit} onChange={() => setHostEdited(true)}>
         <fieldset disabled={disabled} className="min-w-0">
           <div className="space-y-4 p-5">
+            {!host && !workspaceId && writableApps.length > 1 && (
+              <Field label="Workspace">
+                <Select
+                  label="Destination workspace"
+                  placeholder="Select workspace"
+                  value={applicationId}
+                  onValueChange={(value) => {
+                    setSelectedApp(value)
+                    const nextApp = applications.find((app) => app.id === value)
+                    if (!(nextApp?.canManageSecurity && nextApp?.allowSSL)) {
+                      setEnableSSL(false)
+                    }
+                    if (!nextApp?.canManageSecurity) {
+                      setRateLimitEnabled(false)
+                      setWafMode('off')
+                    }
+                  }}
+                  name="applicationId"
+                  required
+                >
+                  {writableApps.map((application) => (
+                    <SelectItem key={application.id} value={application.id}>{application.name}</SelectItem>
+                  ))}
+                </Select>
+              </Field>
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Public domain">
                 <Input
@@ -810,14 +836,27 @@ function HostForm({
               </Field>
             </div>
 
-            {!host && canRequestSSL && (
-              <div className="space-y-3">
+            {!host && !noWritableApps && (
+              <div className="space-y-3 rounded-lg border bg-background/50 p-4">
                 <Label className="flex items-center gap-2 font-semibold">
-                  <Checkbox checked={enableSSL} onCheckedChange={(checked) => setEnableSSL(checked === true)} />
+                  <Checkbox
+                    checked={Boolean(enableSSL && canRequestSSL)}
+                    disabled={!canRequestSSL}
+                    onCheckedChange={(checked) => setEnableSSL(checked === true)}
+                  />
+                  <Lock className="size-4 text-muted" />
                   Enable HTTPS (SSL)
                 </Label>
-                {enableSSL && (
-                  <div className="space-y-3 rounded-lg border bg-background/50 p-4">
+                {!applicationId ? (
+                  <p className="text-xs leading-5 text-muted">
+                    Select a workspace above to enable automatic Let’s Encrypt HTTPS.
+                  </p>
+                ) : !canRequestSSL ? (
+                  <p className="text-xs leading-5 text-muted">
+                    Automatic HTTPS is unavailable for this workspace or role.
+                  </p>
+                ) : enableSSL ? (
+                  <div className="space-y-3 border-t pt-3">
                     <p className="text-xs leading-5 text-muted">
                       Point the domain and aliases to this gateway. Let’s Encrypt needs port 80 open.
                       The host starts on HTTP while the certificate is issued.
@@ -831,6 +870,10 @@ function HostForm({
                       Force HTTPS (redirect HTTP to HTTPS)
                     </Label>
                   </div>
+                ) : (
+                  <p className="text-xs leading-5 text-muted">
+                    Request a Let’s Encrypt certificate automatically right after saving this host.
+                  </p>
                 )}
               </div>
             )}
@@ -872,7 +915,7 @@ function HostForm({
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Display name (optional)">
+              <Field label="Display name (optional)" className={!host && !workspaceId && writableApps.length > 1 ? 'sm:col-span-2' : ''}>
                 <Input
                   defaultValue={host?.name ?? ''}
                   maxLength={120}
@@ -880,34 +923,12 @@ function HostForm({
                   placeholder={primaryDomain.trim() || 'Defaults to primary domain'}
                 />
               </Field>
-              {!host && !workspaceId ? (
-                <Field label="Workspace">
-                  <Select
-                    label="Destination workspace"
-                    placeholder="Select workspace"
-                    value={applicationId}
-                    onValueChange={(value) => {
-                      setSelectedApp(value)
-                      setEnableSSL(false)
-                      if (!applications.find((app) => app.id === value)?.canManageSecurity) {
-                        setRateLimitEnabled(false)
-                        setWafMode('off')
-                      }
-                    }}
-                    name="applicationId"
-                    required
-                  >
-                    {writableApps.map((application) => (
-                      <SelectItem key={application.id} value={application.id}>{application.name}</SelectItem>
-                    ))}
-                  </Select>
-                </Field>
-              ) : !noWritableApps && (
+              {(host || workspaceId || writableApps.length === 1) && !noWritableApps && (
                 <dl className="min-w-0 text-sm">
                   <dt className="font-semibold">Workspace</dt>
                   <dd className="mt-2 flex min-h-9 items-center gap-2 wrap-anywhere">
                     {host && <Lock className="size-4 shrink-0 text-muted" aria-hidden="true" />}
-                    {host?.application ?? writableApps[0]?.name}
+                    {host?.application ?? workspace?.name ?? writableApps[0]?.name}
                     {host && <span className="text-xs text-muted">Read only</span>}
                   </dd>
                 </dl>

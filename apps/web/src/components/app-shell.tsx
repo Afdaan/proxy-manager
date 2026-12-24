@@ -98,27 +98,53 @@ export function AppShell() {
   const visibleNavigation = navigation.filter((item) => item.to !== '/access' || canManageAccess)
 
   return (
-    <div className="min-h-screen lg:grid lg:grid-cols-[14rem_minmax(0,1fr)]">
+    <div className="min-h-screen lg:grid lg:grid-cols-[14.5rem_minmax(0,1fr)]">
       <aside className="sticky top-0 hidden h-dvh border-r bg-surface lg:flex lg:flex-col">
         <Brand />
-        <nav className="flex-1 space-y-1 px-3 py-4" aria-label="Primary navigation">
+        <nav className="flex-1 space-y-0.5 px-2.5 py-3" aria-label="Primary navigation">
           {visibleNavigation.map(({ to, label, icon: Icon }) => (
             <Link
               key={to}
               to={to}
               activeOptions={{ exact: to === '/' }}
-              className="flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-semibold text-muted transition-colors hover:bg-surface-strong hover:text-foreground"
-              activeProps={{ className: 'bg-accent/10 text-accent hover:bg-accent/15 hover:text-accent' }}
+              className="flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors"
+              activeProps={{ className: 'bg-surface-strong font-semibold text-foreground' }}
+              inactiveProps={{ className: 'font-medium text-muted hover:bg-surface-strong/60 hover:text-foreground' }}
             >
               <Icon className="size-4 shrink-0" />
               {label}
             </Link>
           ))}
         </nav>
+        <div className="border-t p-2.5">
+          <TooltipProvider delayDuration={350}>
+            <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5">
+              <Avatar className="size-7">
+                <AvatarFallback>{userInitials(user.displayName)}</AvatarFallback>
+              </Avatar>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-semibold text-foreground">{user.displayName}</p>
+                <p className="truncate text-[11px] text-muted">{user.email}</p>
+              </div>
+              <Tooltip content="Sign out">
+                <Button
+                  aria-label="Sign out"
+                  className="size-8 shrink-0"
+                  disabled={logoutMutation.isPending}
+                  onClick={() => logoutMutation.mutate()}
+                  size="icon"
+                  variant="ghost"
+                >
+                  {logoutMutation.isPending ? <Spinner aria-hidden="true" /> : <LogOut className="size-4" />}
+                </Button>
+              </Tooltip>
+            </div>
+          </TooltipProvider>
+        </div>
       </aside>
 
       <div className="min-w-0">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b bg-background/85 px-4 backdrop-blur-md md:px-8">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b bg-background/85 px-4 backdrop-blur-md md:px-8">
           {saving && (
             <div data-slot="app-progress" className="absolute inset-x-0 bottom-0">
               <IndeterminateProgress aria-label="Saving changes" />
@@ -139,24 +165,20 @@ export function AppShell() {
           </div>
           <TooltipProvider delayDuration={350}>
             <div className="flex shrink-0 items-center gap-1.5">
-              <div className="mr-1 hidden items-center gap-2 rounded-full border bg-surface py-1 pr-3 pl-1.5 sm:flex">
-                <Avatar className="size-6">
-                  <AvatarFallback>{userInitials(user.displayName)}</AvatarFallback>
-                </Avatar>
-                <span className="max-w-36 truncate text-xs font-semibold text-foreground">{user.displayName}</span>
-              </div>
               <ThemeToggle />
-              <Tooltip content="Sign out">
-                <Button
-                  aria-label="Sign out"
-                  disabled={logoutMutation.isPending}
-                  onClick={() => logoutMutation.mutate()}
-                  size="icon"
-                  variant="ghost"
-                >
-                  {logoutMutation.isPending ? <Spinner aria-hidden="true" /> : <LogOut className="size-4" />}
-                </Button>
-              </Tooltip>
+              <div className="lg:hidden">
+                <Tooltip content="Sign out">
+                  <Button
+                    aria-label="Sign out"
+                    disabled={logoutMutation.isPending}
+                    onClick={() => logoutMutation.mutate()}
+                    size="icon"
+                    variant="ghost"
+                  >
+                    {logoutMutation.isPending ? <Spinner aria-hidden="true" /> : <LogOut className="size-4" />}
+                  </Button>
+                </Tooltip>
+              </div>
             </div>
           </TooltipProvider>
         </header>
@@ -211,8 +233,9 @@ export function AppShell() {
               key={to}
               to={to}
               activeOptions={{ exact: to === '/' }}
-              className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-lg text-[10px] font-bold text-muted transition-colors hover:text-foreground"
-              activeProps={{ className: 'bg-accent/10 text-accent' }}
+              className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-lg text-[10px] font-semibold transition-colors"
+              activeProps={{ className: 'bg-surface-strong text-foreground' }}
+              inactiveProps={{ className: 'text-muted hover:text-foreground' }}
             >
               <Icon className="size-4" />
               {label}
@@ -233,15 +256,12 @@ function userInitials(name: string) {
 
 function Brand({ compact = false }: { compact?: boolean }) {
   return (
-    <div className={cn('flex h-16 items-center gap-3 border-b px-5', compact && 'h-auto border-0 px-0')}>
-      <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-foreground text-background shadow-xs">
-        <Boxes className="size-5" />
+    <div className={cn('flex h-14 items-center gap-2.5 border-b px-4', compact && 'h-auto border-0 px-0')}>
+      <div className="grid size-7 shrink-0 place-items-center rounded-md bg-foreground text-background">
+        <Boxes className="size-4" />
       </div>
       {!compact && (
-        <div className="min-w-0">
-          <p className="truncate text-sm font-bold leading-tight">Proxy Manager</p>
-          <p className="truncate font-mono text-[10px] tracking-wider text-muted uppercase">NGINX Control</p>
-        </div>
+        <p className="truncate text-sm font-semibold tracking-tight">Proxy Manager</p>
       )}
     </div>
   )

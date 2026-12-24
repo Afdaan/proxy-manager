@@ -7,6 +7,8 @@ import { Button } from '../components/ui/button'
 import { Checkbox } from '../components/ui/checkbox'
 import { Label } from '../components/ui/label'
 import { Select, SelectItem } from '../components/ui/select'
+import { Skeleton } from '../components/ui/skeleton'
+import { Spinner } from '../components/ui/spinner'
 import { Textarea } from '../components/ui/textarea'
 import { splitEntries } from '../lib/proxy-host-form'
 
@@ -53,7 +55,15 @@ export function WorkspacePolicyEditor({ id, onClose }: { id: string; onClose: ()
 
   if (!query.data) return (
     <div className="space-y-3 p-5">
-      {query.isPending ? <p role="status">Loading restrictions…</p> : <Alert>Could not load restrictions.</Alert>}
+      {query.isPending ? (
+        <div className="space-y-3" role="status" aria-label="Loading restrictions">
+          <span className="sr-only">Loading restrictions…</span>
+          <Skeleton className="h-9 w-56" />
+          <Skeleton className="h-24 w-full" />
+        </div>
+      ) : (
+        <Alert variant="destructive">Could not load restrictions.</Alert>
+      )}
       <Button onClick={onClose}>Close</Button>
     </div>
   )
@@ -135,13 +145,22 @@ export function WorkspacePolicyEditor({ id, onClose }: { id: string; onClose: ()
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" disabled={busy} onClick={onClose}>Cancel</Button>
         {unrestricted ? (
-          <Button type="submit" disabled={busy} variant="primary">{save.isPending ? 'Saving…' : 'Save mode'}</Button>
-        ) : <Button type="submit" disabled={busy} variant={canSave ? 'secondary' : 'primary'}>
-          {preview.isPending ? 'Checking…' : 'Preview impact'}
-        </Button>}
-        {!unrestricted && canSave && <Button type="button" disabled={busy} variant="primary" onClick={() => save.mutate(preview.variables)}>
-          {save.isPending ? 'Saving…' : 'Save restrictions'}
-        </Button>}
+          <Button type="submit" disabled={busy} variant="primary">
+            {save.isPending && <Spinner aria-hidden="true" />}
+            {save.isPending ? 'Saving…' : 'Save mode'}
+          </Button>
+        ) : (
+          <Button type="submit" disabled={busy} variant={canSave ? 'secondary' : 'primary'}>
+            {preview.isPending && <Spinner aria-hidden="true" />}
+            {preview.isPending ? 'Checking…' : 'Preview impact'}
+          </Button>
+        )}
+        {!unrestricted && canSave && (
+          <Button type="button" disabled={busy} variant="primary" onClick={() => save.mutate(preview.variables)}>
+            {save.isPending && <Spinner aria-hidden="true" />}
+            {save.isPending ? 'Saving…' : 'Save restrictions'}
+          </Button>
+        )}
       </div>
     </form>
   )
@@ -169,18 +188,26 @@ export function ProtectedNetworksEditor({ onClose }: { onClose: () => void }) {
         <h3 className="font-semibold">Protected IPs across all workspaces</h3>
         <p className="mt-1 text-sm text-muted">Block direct connections to router or management IPs. These blocks override workspace permissions. Legacy hostnames are not checked.</p>
       </div>
-      {query.isPending && <p role="status">Loading protected IPs…</p>}
-      {query.isError && <Alert>Could not load protected IPs.</Alert>}
+      {query.isPending && (
+        <div className="space-y-2" role="status" aria-label="Loading protected IPs">
+          <span className="sr-only">Loading protected IPs…</span>
+          <Skeleton className="h-24 w-full" />
+        </div>
+      )}
+      {query.isError && <Alert variant="destructive">Could not load protected IPs.</Alert>}
       {current && (
         <Label className="grid gap-2">IPs or CIDRs (optional)
           <Textarea name="networks" spellCheck={false} defaultValue={current.networks.join('\n')} placeholder="192.168.1.1, 10.0.0.0/24" disabled={save.isPending} />
           <span className="text-xs text-muted">Separate entries with commas or new lines. Leave empty to remove all custom blocks.</span>
         </Label>
       )}
-      {save.error && <Alert className="text-danger wrap-anywhere">{save.error instanceof APIError ? save.error.message : 'Could not save protected IPs.'}</Alert>}
+      {save.error && <Alert variant="destructive">{save.error instanceof APIError ? save.error.message : 'Could not save protected IPs.'}</Alert>}
       <div className="flex justify-end gap-2">
         <Button type="button" disabled={save.isPending} onClick={onClose}>Cancel</Button>
-        <Button type="submit" variant="primary" disabled={!current || save.isPending}>{save.isPending ? 'Saving…' : 'Save protected IPs'}</Button>
+        <Button type="submit" variant="primary" disabled={!current || save.isPending}>
+          {save.isPending && <Spinner aria-hidden="true" />}
+          {save.isPending ? 'Saving…' : 'Save protected IPs'}
+        </Button>
       </div>
     </form>
   )

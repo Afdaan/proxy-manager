@@ -340,16 +340,18 @@ export function ProxyHostsPage() {
       )}
 
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-3 border-b px-5 py-2.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent">
-          <Search className="size-4 text-muted" />
-          <Input
-            aria-label="Search proxy hosts"
-            className="h-8 flex-1 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search hosts"
-            value={search}
-          />
-          {search && <Button aria-label="Clear search" className="size-6 px-0" variant="ghost" onClick={() => setSearch('')}><X className="size-4" /></Button>}
+        <div className="flex flex-wrap items-center gap-3 border-b px-5 py-2.5">
+          <div className="flex min-w-44 flex-1 items-center gap-2.5 rounded-md px-1 focus-within:ring-2 focus-within:ring-accent/30">
+            <Search className="size-4 shrink-0 text-muted" />
+            <Input
+              aria-label="Search proxy hosts"
+              className="h-8 flex-1 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search domains, backends, workspaces…"
+              value={search}
+            />
+            {search && <Button aria-label="Clear search" className="size-6 px-0" variant="ghost" onClick={() => setSearch('')}><X className="size-4" /></Button>}
+          </div>
           {user.platformAdmin && (creators.size > 1 || creator !== 'all') && (
             <Select label="Filter by creator" className="max-sm:order-last sm:w-48" value={creator} onValueChange={setCreator}>
               <SelectItem value="all">All creators</SelectItem>
@@ -358,7 +360,7 @@ export function ProxyHostsPage() {
               </SelectItem>)}
             </Select>
           )}
-          {hostsQuery.data && <span className="text-xs text-muted">{hosts.length} {hosts.length === 1 ? 'host' : 'hosts'}</span>}
+          {hostsQuery.data && <span className="text-xs font-medium text-muted tabular-nums">{hosts.length} {hosts.length === 1 ? 'host' : 'hosts'}</span>}
         </div>
         {hostsQuery.isRefetchError && hostsQuery.data && <Alert className="p-4 text-sm text-danger">Couldn’t refresh hosts. Showing the last known settings. <Button variant="link" onClick={() => void hostsQuery.refetch()}>Retry</Button></Alert>}
         {hostsQuery.isPending ? (
@@ -392,11 +394,18 @@ export function ProxyHostsPage() {
                       <p className="mt-1 text-xs text-muted">
                         {host.name !== host.primaryDomain ? `${host.name} · ` : ''}{host.application}
                       </p>
-                      <details className="mt-1 text-xs text-muted xl:hidden">
-                        <summary className="cursor-pointer">Host details</summary>
-                        <p>Created by {host.createdBy || 'Unknown'}</p>
-                        <p>Last modified by {host.lastModifiedBy || 'Unknown'}</p>
-                      </details>
+                      <Collapsible className="mt-1 xl:hidden">
+                        <CollapsibleTrigger asChild>
+                          <Button className="group h-auto gap-1 px-0 py-0.5 text-xs font-medium text-muted hover:bg-transparent hover:text-foreground" type="button" variant="ghost">
+                            Host details
+                            <ChevronDown className="size-3 transition-transform group-data-[state=open]:rotate-180" />
+                          </Button>
+                        </CollapsibleTrigger>
+                        <CollapsibleContent className="mt-1 space-y-0.5 text-xs text-muted">
+                          <p>Created by {host.createdBy || 'Unknown'}</p>
+                          <p>Last modified by {host.lastModifiedBy || 'Unknown'}</p>
+                        </CollapsibleContent>
+                      </Collapsible>
                     </TableCell>
                     <TableCell className="hidden xl:table-cell">
                       <p>{host.createdBy || 'Unknown'}</p>
@@ -431,8 +440,8 @@ export function ProxyHostsPage() {
                           <Tooltip content="Edit host">
                             <Button
                               aria-label={`Edit ${host.primaryDomain}`}
-                              className="size-9 px-0"
                               onClick={() => { resetMutations(); setEditingHostID(host.id) }}
+                              size="icon"
                               variant="ghost"
                             >
                               <Pencil className="size-4" />
@@ -442,8 +451,9 @@ export function ProxyHostsPage() {
                             <Tooltip content="Delete host">
                               <Button
                                 aria-label={`Delete ${host.primaryDomain}`}
-                                className="size-9 px-0 text-danger hover:bg-danger/10 hover:text-danger"
+                                className="text-danger hover:bg-danger/10 hover:text-danger"
                                 onClick={() => setDeleteTarget(host)}
+                                size="icon"
                                 variant="ghost"
                               >
                                 <Trash2 className="size-4" />
@@ -495,7 +505,7 @@ function HostDialog({ creating, busy, onCancel, children }: {
               {creating ? 'Connect a public domain to an internal service.' : 'Manage routing, HTTPS and access rules.'}
             </DialogDescription>
           </div>
-          <Button aria-label="Close editor" disabled={Boolean(busy)} variant="ghost" onClick={onCancel}><X className="size-4" /></Button>
+          <Button aria-label="Close editor" disabled={Boolean(busy)} size="icon" variant="ghost" onClick={onCancel}><X className="size-4" /></Button>
           {busy && <IndeterminateProgress className="absolute inset-x-0 bottom-0" aria-label={busy} />}
         </header>
         {children}
@@ -537,7 +547,7 @@ function RequestLog({ id }: { id: string }) {
                 <caption className="caption-top pb-2 text-left text-muted">Up to 50 entries from the last 128 KiB of the gateway log</caption>
                 <TableHeader><TableRow>{['Time', 'Host', 'Method', 'Status', 'Duration'].map((label) => <TableHead className="pr-4" key={label}>{label}</TableHead>)}</TableRow></TableHeader>
                 <TableBody>{rows.map((entry, index) => (
-                  <TableRow key={index} className="border-t">
+                  <TableRow key={index} className="border-t tabular-nums">
                     <TableCell className="whitespace-nowrap py-2 pr-4">{new Date(entry.time).toLocaleString()}</TableCell>
                     <TableCell className="pr-4">{entry.host}</TableCell>
                     <TableCell className="pr-4">{entry.method}</TableCell>
@@ -1108,7 +1118,9 @@ function SectionTitle({ icon: Icon, title, description }: { icon: typeof Server;
 function EmptyHosts() {
   return (
     <Empty className="min-h-64">
-      <Network className="size-7 text-muted" />
+      <div className="grid size-11 place-items-center rounded-lg border bg-background text-muted">
+        <Network className="size-5" />
+      </div>
       <h3 className="font-semibold">No proxy hosts yet</h3>
       <p className="max-w-sm text-sm text-muted">Add a domain and point it to an internal IP and port.</p>
     </Empty>

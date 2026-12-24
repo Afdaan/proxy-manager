@@ -6,8 +6,14 @@ import { Button } from './ui/button'
 type Theme = 'light' | 'dark'
 
 function initialTheme(): Theme {
-  const saved = localStorage.getItem('theme')
-  if (saved === 'light' || saved === 'dark') return saved
+  const active = document.documentElement.dataset.theme
+  if (active === 'light' || active === 'dark') return active
+  try {
+    const saved = localStorage.getItem('theme')
+    if (saved === 'light' || saved === 'dark') return saved
+  } catch {
+    // Ignore storage access errors in restricted contexts.
+  }
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
@@ -16,7 +22,11 @@ export function ThemeToggle() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    localStorage.setItem('theme', theme)
+    try {
+      localStorage.setItem('theme', theme)
+    } catch {
+      // Ignore storage access errors in restricted contexts.
+    }
   }, [theme])
 
   const nextTheme = theme === 'dark' ? 'light' : 'dark'
@@ -25,8 +35,8 @@ export function ThemeToggle() {
   return (
     <Button
       aria-label={`Switch to ${nextTheme} theme`}
-      className="size-9 px-0"
       onClick={() => setTheme(nextTheme)}
+      size="icon"
       variant="ghost"
     >
       <Icon className="size-4" />

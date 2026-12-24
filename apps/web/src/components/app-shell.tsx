@@ -3,13 +3,21 @@ import { Link, Outlet, useLocation } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { WorkspaceContext } from '../lib/workspace'
 import { Select, SelectItem } from './ui/select'
-import { Activity, Boxes, LogOut, Network, ShieldCheck, UsersRound } from 'lucide-react'
+import { Activity, AlertTriangle, Boxes, LogOut, Network, RefreshCw, ShieldCheck, UsersRound } from 'lucide-react'
 
 import { APIError, getApplications, getCurrentUser, logout } from '../api/client'
 import { cn } from '../lib/utils'
 import { LoginPage } from '../pages/login'
 import { ThemeToggle } from './theme-toggle'
+import { Alert } from './ui/alert'
+import { Avatar, AvatarFallback } from './ui/avatar'
 import { Button } from './ui/button'
+import { Card } from './ui/card'
+import { Empty } from './ui/empty'
+import { IndeterminateProgress } from './ui/progress'
+import { Skeleton } from './ui/skeleton'
+import { Spinner } from './ui/spinner'
+import { Tooltip, TooltipProvider } from './ui/tooltip'
 
 const navigation = [
   { to: '/', label: 'Overview', icon: Activity },
@@ -51,13 +59,33 @@ export function AppShell() {
   })
 
   if (sessionQuery.isPending) {
-    return <div className="grid min-h-screen place-items-center font-mono text-xs text-muted">Checking session…</div>
+    return (
+      <div className="grid min-h-screen place-items-center px-4">
+        <div className="flex items-center gap-2.5 text-sm text-muted" role="status">
+          <Spinner aria-hidden="true" />
+          <span>Checking session…</span>
+        </div>
+      </div>
+    )
   }
   if (sessionQuery.error instanceof APIError && sessionQuery.error.status === 401) {
     return <LoginPage />
   }
   if (sessionQuery.isError) {
-    return <div className="grid min-h-screen place-items-center text-sm text-danger">Control plane unavailable.</div>
+    return (
+      <main className="grid min-h-screen place-items-center px-4">
+        <Card className="page-enter w-full max-w-sm p-6 text-center">
+          <div className="mx-auto grid size-11 place-items-center rounded-lg border border-danger/30 bg-danger/10 text-danger">
+            <AlertTriangle className="size-5" />
+          </div>
+          <h1 className="mt-4 text-base font-semibold">Control plane unavailable</h1>
+          <p className="mt-1.5 text-sm text-muted">Unable to reach the Proxy Manager API. Check that the server is running.</p>
+          <Button className="mt-5 w-full" onClick={() => void sessionQuery.refetch()} variant="primary">
+            <RefreshCw className="size-4" /> Retry connection
+          </Button>
+        </Card>
+      </main>
+    )
   }
 
   const user = sessionQuery.data
@@ -73,16 +101,16 @@ export function AppShell() {
     <div className="min-h-screen lg:grid lg:grid-cols-[14rem_minmax(0,1fr)]">
       <aside className="sticky top-0 hidden h-dvh border-r bg-surface lg:flex lg:flex-col">
         <Brand />
-        <nav className="flex-1 space-y-1 px-3 py-5" aria-label="Primary navigation">
+        <nav className="flex-1 space-y-1 px-3 py-4" aria-label="Primary navigation">
           {visibleNavigation.map(({ to, label, icon: Icon }) => (
             <Link
               key={to}
               to={to}
               activeOptions={{ exact: to === '/' }}
-              className="flex h-10 items-center gap-3 rounded-md px-3 text-sm font-semibold text-muted transition-colors hover:bg-surface-strong hover:text-foreground"
-              activeProps={{ className: 'bg-accent/10 text-accent' }}
+              className="flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-semibold text-muted transition-colors hover:bg-surface-strong hover:text-foreground"
+              activeProps={{ className: 'bg-accent/10 text-accent hover:bg-accent/15 hover:text-accent' }}
             >
-              <Icon className="size-4" />
+              <Icon className="size-4 shrink-0" />
               {label}
             </Link>
           ))}
@@ -90,49 +118,92 @@ export function AppShell() {
       </aside>
 
       <div className="min-w-0">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b bg-background/90 px-4 backdrop-blur md:px-8">
-          {saving && <div className="progress absolute inset-x-0 bottom-0" role="progressbar" aria-label="Saving changes" />}
-          <div className="flex min-w-0 items-center gap-2">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b bg-background/85 px-4 backdrop-blur-md md:px-8">
+          {saving && (
+            <div data-slot="app-progress" className="absolute inset-x-0 bottom-0">
+              <IndeterminateProgress aria-label="Saving changes" />
+            </div>
+          )}
+          <div className="flex min-w-0 items-center gap-3">
             <div className="lg:hidden"><Brand compact /></div>
             {accessPage || !apps.length ? (
               <h1 className="truncate text-sm font-semibold">{accessPage ? 'Access' : window.location.host}</h1>
             ) : apps.length === 1 ? (
               <span className="truncate text-sm font-semibold">{apps[0].name}</span>
             ) : (
-              <Select label="Current workspace" className="max-w-60" disabled={saving} value={workspaceId || 'all'} onValueChange={setSelected}>
+              <Select label="Current workspace" className="max-w-60 bg-surface" disabled={saving} value={workspaceId || 'all'} onValueChange={setSelected}>
                 {all && <SelectItem value="all">All Workspaces</SelectItem>}
                 {apps.map((app) => <SelectItem value={app.id} key={app.id}>{app.name}</SelectItem>)}
               </Select>
             )}
           </div>
-          <div className="flex items-center gap-2">
-            <span className="hidden text-xs font-semibold text-muted sm:block">{sessionQuery.data.displayName}</span>
-            <ThemeToggle />
-            <Button
-              aria-label="Sign out"
-              disabled={logoutMutation.isPending}
-              onClick={() => logoutMutation.mutate()}
-              variant="ghost"
-            >
-              <LogOut className="size-4" />
-            </Button>
-          </div>
+          <TooltipProvider delayDuration={350}>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <div className="mr-1 hidden items-center gap-2 rounded-full border bg-surface py-1 pr-3 pl-1.5 sm:flex">
+                <Avatar className="size-6">
+                  <AvatarFallback>{userInitials(user.displayName)}</AvatarFallback>
+                </Avatar>
+                <span className="max-w-36 truncate text-xs font-semibold text-foreground">{user.displayName}</span>
+              </div>
+              <ThemeToggle />
+              <Tooltip content="Sign out">
+                <Button
+                  aria-label="Sign out"
+                  disabled={logoutMutation.isPending}
+                  onClick={() => logoutMutation.mutate()}
+                  size="icon"
+                  variant="ghost"
+                >
+                  {logoutMutation.isPending ? <Spinner aria-hidden="true" /> : <LogOut className="size-4" />}
+                </Button>
+              </Tooltip>
+            </div>
+          </TooltipProvider>
         </header>
 
         <main className="mx-auto max-w-[1440px] px-4 py-6 pb-24 md:px-8 md:pt-8 lg:pb-8">
-          {applications.isPending ? <p role="status">Loading workspaces…</p>
-            : applications.isError ? <p role="alert">Unable to load workspaces. <Button onClick={() => void applications.refetch()}>Retry</Button></p>
-            : accessPage && canManageAccess ? <Outlet key={JSON.stringify([user.id, user.platformAdmin])} />
-            : !apps.length || accessPage ? <p role="status">No access here. Ask a platform administrator for workspace access.</p>
-            : (
-              <WorkspaceContext.Provider key={scopeKey} value={{ scopeKey, user, applications: scoped, workspaceId, showGateway: user.platformAdmin && (!workspaceId || !all) }}>
-                <Outlet />
-              </WorkspaceContext.Provider>
-            )}
+          {applications.isPending ? (
+            <div className="space-y-6" role="status" aria-label="Loading workspaces">
+              <span className="sr-only">Loading workspaces…</span>
+              <div className="space-y-2">
+                <Skeleton className="h-4 w-48" />
+                <Skeleton className="h-9 w-64" />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Skeleton className="h-24 rounded-xl" />
+                <Skeleton className="h-24 rounded-xl" />
+                <Skeleton className="h-24 rounded-xl" />
+              </div>
+              <Skeleton className="h-64 rounded-xl" />
+            </div>
+          ) : applications.isError ? (
+            <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-3">
+              <span>Unable to load workspaces.</span>
+              <Button onClick={() => void applications.refetch()}>
+                <RefreshCw className="size-4" /> Retry
+              </Button>
+            </Alert>
+          ) : accessPage && canManageAccess ? (
+            <Outlet key={JSON.stringify([user.id, user.platformAdmin])} />
+          ) : !apps.length || accessPage ? (
+            <Card>
+              <Empty className="min-h-64" role="status">
+                <div className="grid size-11 place-items-center rounded-lg border bg-background text-muted">
+                  <Boxes className="size-5" />
+                </div>
+                <h2 className="font-semibold">No workspace access</h2>
+                <p className="max-w-sm text-sm text-muted">Ask a platform administrator to assign you to a workspace.</p>
+              </Empty>
+            </Card>
+          ) : (
+            <WorkspaceContext.Provider key={scopeKey} value={{ scopeKey, user, applications: scoped, workspaceId, showGateway: user.platformAdmin && (!workspaceId || !all) }}>
+              <Outlet />
+            </WorkspaceContext.Provider>
+          )}
         </main>
 
         <nav
-          className="fixed inset-x-3 bottom-3 z-30 grid grid-flow-col auto-cols-fr rounded-xl border bg-surface/95 p-1 shadow-xl backdrop-blur lg:hidden"
+          className="fixed inset-x-3 bottom-3 z-30 grid grid-flow-col auto-cols-fr gap-1 rounded-xl border bg-surface/95 p-1 shadow-xl backdrop-blur-md lg:hidden"
           aria-label="Mobile navigation"
         >
           {visibleNavigation.map(({ to, label, icon: Icon }) => (
@@ -140,7 +211,7 @@ export function AppShell() {
               key={to}
               to={to}
               activeOptions={{ exact: to === '/' }}
-              className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-lg text-[10px] font-bold text-muted"
+              className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-lg text-[10px] font-bold text-muted transition-colors hover:text-foreground"
               activeProps={{ className: 'bg-accent/10 text-accent' }}
             >
               <Icon className="size-4" />
@@ -153,15 +224,23 @@ export function AppShell() {
   )
 }
 
+function userInitials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  if (!parts.length) return '?'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+}
+
 function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <div className={cn('flex h-16 items-center gap-3 border-b px-5', compact && 'h-auto border-0 px-0')}>
-      <div className="grid size-9 place-items-center rounded-lg bg-foreground text-background">
+      <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-foreground text-background shadow-xs">
         <Boxes className="size-5" />
       </div>
       {!compact && (
-        <div>
-          <p className="font-bold leading-none">Proxy Manager</p>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-bold leading-tight">Proxy Manager</p>
+          <p className="truncate font-mono text-[10px] tracking-wider text-muted uppercase">NGINX Control</p>
         </div>
       )}
     </div>

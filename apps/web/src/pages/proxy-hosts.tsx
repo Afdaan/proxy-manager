@@ -46,6 +46,7 @@ import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
 import { buildUpstreamURL, certificateForNewHost, type CertificateOptions, isIPv6Literal, mergeSavedHost, parseUpstreamURL, splitEntries } from '../lib/proxy-host-form'
+import { cn } from '../lib/utils'
 
 const defaultBackend = (): UpstreamInput => ({
   url: '',
@@ -626,6 +627,8 @@ function HostForm({
       certificate.expiresAt && Date.parse(certificate.expiresAt) <= checkedAt ? 'expired' : null
   )
   const primaryBackendURL = buildUpstreamURL(scheme, destHost, destPort)
+  const hasDomain = primaryDomain.trim().length > 0
+  const sslReady = Boolean(canRequestSSL && hasDomain)
   const autoTLSLocked = Boolean(host && host.tls.mode === 'automatic' && host.tls.ready)
   const advancedSummary = useMemo(() => {
     const items: string[] = []
@@ -691,7 +694,7 @@ function HostForm({
     if (accessChanged && originalAllow && !allowedCidrs.length) {
       setConfirmation(input)
     } else {
-      const ssl = !host && enableSSL && canRequestSSL ? { email: certEmail.trim(), redirectHttp: redirectHTTP } : undefined
+      const ssl = !host && enableSSL && sslReady ? { email: certEmail.trim(), redirectHttp: redirectHTTP } : undefined
       if (ssl && input.domainAliases.length >= 20) {
         setLocalError('A certificate can cover up to 20 domains including the primary domain.')
         return
@@ -837,26 +840,41 @@ function HostForm({
             </div>
 
             {!host && !noWritableApps && (
-              <div className="space-y-3 rounded-lg border bg-background/50 p-4">
-                <Label className="flex items-center gap-2 font-semibold">
+              <div
+                className={cn(
+                  'rounded-lg border p-3.5 transition-opacity',
+                  sslReady
+                    ? 'border-border bg-background/50'
+                    : 'border-dashed border-border/60 bg-background/20 opacity-50 select-none',
+                )}
+              >
+                <Label className={cn('flex items-center gap-2 font-semibold', !sslReady && 'text-muted')}>
                   <Checkbox
-                    checked={Boolean(enableSSL && canRequestSSL)}
-                    disabled={!canRequestSSL}
+                    checked={Boolean(enableSSL && sslReady)}
+                    disabled={!sslReady}
                     onCheckedChange={(checked) => setEnableSSL(checked === true)}
                   />
-                  <Lock className="size-4 text-muted" />
-                  Enable HTTPS (SSL)
+                  <Lock className="size-4 shrink-0 text-muted" />
+                  <span>Enable HTTPS (SSL)</span>
                 </Label>
-                {!applicationId ? (
-                  <p className="text-xs leading-5 text-muted">
+                {!applicationId && !hasDomain ? (
+                  <p className="mt-1.5 pl-6 text-xs leading-5 text-muted">
+                    Select a workspace and enter a public domain first.
+                  </p>
+                ) : !applicationId ? (
+                  <p className="mt-1.5 pl-6 text-xs leading-5 text-muted">
                     Select a workspace above to enable automatic Let’s Encrypt HTTPS.
                   </p>
                 ) : !canRequestSSL ? (
-                  <p className="text-xs leading-5 text-muted">
+                  <p className="mt-1.5 pl-6 text-xs leading-5 text-muted">
                     Automatic HTTPS is unavailable for this workspace or role.
                   </p>
+                ) : !hasDomain ? (
+                  <p className="mt-1.5 pl-6 text-xs leading-5 text-muted">
+                    Enter a public domain above to enable automatic Let’s Encrypt HTTPS.
+                  </p>
                 ) : enableSSL ? (
-                  <div className="space-y-3 border-t pt-3">
+                  <div className="mt-3 space-y-3 border-t pt-3">
                     <p className="text-xs leading-5 text-muted">
                       Point the domain and aliases to this gateway. Let’s Encrypt needs port 80 open.
                       The host starts on HTTP while the certificate is issued.
@@ -871,8 +889,8 @@ function HostForm({
                     </Label>
                   </div>
                 ) : (
-                  <p className="text-xs leading-5 text-muted">
-                    Request a Let’s Encrypt certificate automatically right after saving this host.
+                  <p className="mt-1.5 pl-6 text-xs leading-5 text-muted">
+                    Request a Let’s Encrypt certificate automatically right after saving.
                   </p>
                 )}
               </div>
@@ -1092,7 +1110,7 @@ function HostForm({
             )}
             <Button disabled={disabled} onClick={onCancel} type="button">Cancel</Button>
             <Button disabled={disabled || noWritableApps || !applicationId || Boolean(host && !hostEdited)} type="submit" variant="primary">
-              {busy === 'Saving host' ? 'Saving…' : host ? 'Save changes' : enableSSL && canRequestSSL ? 'Save & request SSL' : 'Save host'}
+              {busy === 'Saving host' ? 'Saving…' : host ? 'Save changes' : enableSSL && sslReady ? 'Save & request SSL' : 'Save host'}
             </Button>
           </div>
         </div>
@@ -1241,7 +1259,7 @@ function ConfigurationBadge({ host }: { host: ProxyHost }) {
 }
 
 function Field({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
-  return <Label className={`min-w-0 text-sm font-semibold ${className}`}>{label}<span className="mt-2 block">{children}</span></Label>
+  return <Label className={cn('block min-w-0 text-sm font-semibold', className)}>{label}<span className="mt-2 block">{children}</span></Label>
 }
 
 function formatCertificateExpiry(expiresAt: string, checkedAt: number) {

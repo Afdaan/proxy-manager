@@ -1204,8 +1204,7 @@ function ActionBanner({
     const offerSSL = currentHost.enabled && currentHost.canWrite && currentHost.tlsMode === 'off'
       && applications?.some((app) => app.id === currentHost.applicationId && app.canManageSecurity && app.allowSSL)
     return (
-      <Alert role="status" className="grid grid-cols-[auto_1fr_auto] items-center gap-3 sm:flex border-emerald-500/30 bg-emerald-500/5 px-4 py-3 text-sm">
-        <span className="size-2 rounded-full bg-emerald-500" />
+      <Alert variant="success" role="status" className="grid grid-cols-[1fr_auto] items-center gap-3 sm:flex px-4 py-3 text-sm">
         <p className="min-w-0 flex-1 wrap-anywhere"><strong>{currentHost.primaryDomain}</strong> {message}</p>
         {offerSSL && <Button className="col-span-full row-start-2" onClick={() => onEdit(currentHost.id)}><Lock className="size-4" /> Set up HTTPS</Button>}
         {dismiss}

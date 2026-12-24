@@ -1,211 +1,42 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
-  Activity,
-  Ban,
+  AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   Clock3,
-  KeyRound,
+  Lock,
   Network,
   RefreshCw,
-  ShieldCheck,
-  TerminalSquare,
   XCircle,
 } from 'lucide-react'
 
-import { APIError, createDeployment, getDeployments, getSystemOverview, type Deployment, type FeatureStatus } from '../api/client'
-import { useWorkspace } from '../lib/workspace'
+import {
+  APIError,
+  createDeployment,
+  getDeployments,
+  getProxyHosts,
+  getSystemOverview,
+  type Deployment,
+  type ProxyHost,
+} from '../api/client'
 import { Alert } from '../components/ui/alert'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { buttonVariants } from '../components/ui/button-variants'
 import { Card } from '../components/ui/card'
+import { Empty } from '../components/ui/empty'
 import { Skeleton } from '../components/ui/skeleton'
 import { Spinner } from '../components/ui/spinner'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
+import { useWorkspace } from '../lib/workspace'
 
 const emptyOverview = {
   agentStatus: 'offline' as const,
   proxyHosts: 0,
   certificates: 0,
   blockedToday: 0,
-  features: [] as FeatureStatus[],
-}
-
-const fallbackFeatures: FeatureStatus[] = [
-  { id: 'reverse-proxy', name: 'Reverse proxy', status: 'foundation' },
-  { id: 'rate-limit', name: 'Rate limiting', status: 'renderer-ready' },
-  { id: 'waf', name: 'WAF policy', status: 'renderer-ready' },
-]
-
-export function DashboardPage() {
-  const queryClient = useQueryClient()
-  const { user, workspaceId, applications, showGateway, scopeKey } = useWorkspace()
-  const overviewQuery = useQuery({
-    queryKey: ['overview', scopeKey],
-    queryFn: () => getSystemOverview(workspaceId),
-    refetchInterval: (query) => showGateway && query.state.data?.agentStatus === 'offline' ? 15000 : false,
-  })
-  const deploymentsQuery = useQuery({
-    queryKey: ['deployments', user.id],
-    queryFn: getDeployments,
-    enabled: showGateway,
-    retry: false,
-    refetchInterval: (query) => {
-      const status = query.state.data?.[0]?.status
-      if (status === 'failed') return 15000
-      return status && ['queued', 'validating', 'applying', 'retrying'].includes(status) ? 3000 : false
-    },
-  })
-  const retryMutation = useMutation({
-    mutationFn: createDeployment,
-    onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['deployments'] }),
-        queryClient.invalidateQueries({ queryKey: ['proxy-hosts'] }),
-        queryClient.invalidateQueries({ queryKey: ['overview'] }),
-      ])
-    },
-  })
-  const overview = overviewQuery.data ?? emptyOverview
-  const features = overview.features.length ? overview.features : fallbackFeatures
-  const latestDeployment = deploymentsQuery.data?.[0]
-  const canDeploy = deploymentsQuery.isSuccess
-
-  return (
-    <div className="page-enter space-y-6">
-      <section className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-        <div>
-          <p className="font-mono text-xs text-muted">{jakartaDate()}</p>
-          <h2 className="mt-2 max-w-3xl text-3xl font-semibold tracking-[-0.04em] md:text-4xl">
-            {workspaceId ? applications[0].name : 'All Workspaces'}
-          </h2>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            Manage NGINX routes, certificates, and security policy without exposing raw infrastructure controls.
-          </p>
-        </div>
-        <Link className={buttonVariants({ variant: 'primary' })} to="/proxy-hosts">
-          <Network className="size-4" /> View proxy hosts
-        </Link>
-      </section>
-
-      {overviewQuery.isError && (
-        <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-3">
-          <span>Unable to refresh system overview. Showing fallback status.</span>
-          <Button onClick={() => void overviewQuery.refetch()}>
-            <RefreshCw className="size-4" /> Retry
-          </Button>
-        </Alert>
-      )}
-
-      <section className="grid gap-3 sm:grid-cols-3">
-        <Metric icon={Network} label="Proxy hosts" loading={overviewQuery.isPending} value={overview.proxyHosts} />
-        <Metric icon={KeyRound} label="Certificates" loading={overviewQuery.isPending} value={overview.certificates} />
-        <Metric icon={Ban} label="Blocked today" loading={overviewQuery.isPending} value={overview.blockedToday} />
-      </section>
-
-      <section className={showGateway ? 'grid gap-4 xl:grid-cols-[1.45fr_1fr]' : ''}>
-        <RuntimeStatus agentStatus={overview.agentStatus} loading={overviewQuery.isPending} serverOnline={!overviewQuery.isError} />
-        {showGateway && (
-          <DeploymentPanel
-            agentOnline={overview.agentStatus === 'online'}
-            canDeploy={canDeploy}
-            error={retryMutation.error}
-            latest={latestDeployment}
-            loading={deploymentsQuery.isPending}
-            pending={retryMutation.isPending}
-            onRetry={() => retryMutation.mutate()}
-          />
-        )}
-      </section>
-
-      <Card className="overflow-hidden">
-        <div className="border-b px-5 py-4">
-          <h3 className="font-bold">Security modules</h3>
-          <p className="mt-1 text-xs text-muted">Capability status from the server contract</p>
-        </div>
-        <div className="grid gap-px bg-border md:grid-cols-2 xl:grid-cols-3">
-          {features.map((feature) => (
-            <div className="flex items-center justify-between gap-3 bg-surface p-5" key={feature.id}>
-              <div className="min-w-0">
-                <p className="truncate text-sm font-bold">{feature.name}</p>
-                <p className="mt-1 truncate font-mono text-[10px] text-muted">{feature.id}</p>
-              </div>
-              <Badge tone={feature.status === 'planned' ? 'warning' : 'success'}>{feature.status}</Badge>
-            </div>
-          ))}
-        </div>
-      </Card>
-    </div>
-  )
-}
-
-function jakartaDate() {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    dateStyle: 'full',
-    timeZone: 'Asia/Jakarta',
-  }).formatToParts(new Date())
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]))
-  return `${values.weekday} / ${values.day} ${values.month} ${values.year} / ASIA-JAKARTA`.toUpperCase()
-}
-
-function Metric({ icon: Icon, label, loading, value }: { icon: typeof Network; label: string; loading?: boolean; value: number }) {
-  return (
-    <Card className="flex items-center justify-between p-5">
-      <div>
-        <p className="text-xs font-bold tracking-wide text-muted uppercase">{label}</p>
-        {loading ? (
-          <Skeleton className="mt-3 h-9 w-16" />
-        ) : (
-          <p className="mt-3 text-3xl font-semibold tracking-[-0.04em] tabular-nums">{value}</p>
-        )}
-      </div>
-      <div className="grid size-11 shrink-0 place-items-center rounded-lg border bg-background text-muted">
-        <Icon className="size-5" />
-      </div>
-    </Card>
-  )
-}
-
-function RuntimeStatus({ agentStatus, loading, serverOnline }: { agentStatus: string; loading?: boolean; serverOnline: boolean }) {
-  return (
-    <Card className="overflow-hidden">
-      <div className="flex items-center justify-between border-b px-5 py-4">
-        <div>
-          <h3 className="font-bold">Runtime status</h3>
-          <p className="mt-1 text-xs text-muted">Live control-plane components</p>
-        </div>
-        {loading ? (
-          <Skeleton className="h-5 w-16" />
-        ) : (
-          <Badge tone={agentStatus === 'online' ? 'success' : 'warning'}>{agentStatus}</Badge>
-        )}
-      </div>
-      <div className="divide-y">
-        <RuntimeRow icon={Activity} name="Web server" note="API and embedded UI" status={serverOnline ? 'online' : 'offline'} />
-        <RuntimeRow icon={TerminalSquare} name="Gateway agent" note="NGINX apply and rollback" status={loading ? 'checking' : agentStatus} />
-        <RuntimeRow icon={ShieldCheck} name="Policy renderer" note="Typed NGINX configuration" status="ready" />
-      </div>
-    </Card>
-  )
-}
-
-function RuntimeRow({ icon: Icon, name, note, status }: { icon: typeof Activity; name: string; note: string; status: string }) {
-  const online = status === 'online' || status === 'ready'
-  return (
-    <div className="flex items-center gap-4 px-5 py-4">
-      <div className="grid size-9 shrink-0 place-items-center rounded-md border bg-background text-muted">
-        <Icon className="size-4" />
-      </div>
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-bold">{name}</p>
-        <p className="mt-0.5 truncate text-xs text-muted">{note}</p>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <span className="font-mono text-[11px] text-muted capitalize">{status}</span>
-        <span className={`size-2 rounded-full ${online ? 'bg-emerald-500' : 'bg-amber-400'}`} aria-hidden="true" />
-      </div>
-    </div>
-  )
+  features: [],
 }
 
 const triggerLabels: Record<string, string> = {
@@ -217,6 +48,294 @@ const triggerLabels: Record<string, string> = {
   'gateway.retry': 'Manual retry',
 }
 
+export function DashboardPage() {
+  const queryClient = useQueryClient()
+  const { user, workspaceId, applications, showGateway, scopeKey } = useWorkspace()
+
+  const overviewQuery = useQuery({
+    queryKey: ['overview', scopeKey],
+    queryFn: () => getSystemOverview(workspaceId),
+    refetchInterval: (query) => showGateway && query.state.data?.agentStatus === 'offline' ? 15000 : false,
+  })
+
+  const hostsQuery = useQuery({
+    queryKey: ['proxy-hosts', scopeKey],
+    queryFn: () => getProxyHosts(workspaceId),
+  })
+
+  const deploymentsQuery = useQuery({
+    queryKey: ['deployments', user.id],
+    queryFn: getDeployments,
+    enabled: showGateway,
+    retry: false,
+    refetchInterval: (query) => {
+      const status = query.state.data?.[0]?.status
+      if (status === 'failed') return 15000
+      return status && ['queued', 'validating', 'applying', 'retrying'].includes(status) ? 3000 : false
+    },
+  })
+
+  const retryMutation = useMutation({
+    mutationFn: createDeployment,
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['deployments'] }),
+        queryClient.invalidateQueries({ queryKey: ['proxy-hosts'] }),
+        queryClient.invalidateQueries({ queryKey: ['overview'] }),
+      ])
+    },
+  })
+
+  const overview = overviewQuery.data ?? emptyOverview
+  const allHosts = hostsQuery.data?.proxyHosts ?? []
+  const pendingRemovals = hostsQuery.data?.pendingRemovals ?? []
+  const deployments = deploymentsQuery.data ?? []
+  const latestDeployment = deployments[0]
+  const recentDeployments = deployments.slice(1, 5)
+  const canDeploy = deploymentsQuery.isSuccess
+
+  const enabledCount = allHosts.filter((host) => host.enabled).length
+  const disabledCount = allHosts.length - enabledCount
+  const protectedCount = allHosts.filter(
+    (host) => host.wafMode !== 'off' || host.rateLimitEnabled || host.accessRestricted || host.geoRestricted,
+  ).length
+  const issueHosts = allHosts.filter(
+    (host) => host.configurationStatus === 'failed' || host.tlsStatus === 'failed',
+  )
+  const sortedHosts = [...allHosts].sort((a, b) => hostPriority(a) - hostPriority(b)).slice(0, 6)
+  const httpsPercent = allHosts.length > 0 ? Math.round((overview.certificates / allHosts.length) * 100) : 0
+
+  return (
+    <div className="page-enter space-y-6">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-2xl font-semibold tracking-[-0.03em] sm:text-3xl">
+            {workspaceId ? applications[0].name : 'All Workspaces'}
+          </h2>
+          {overviewQuery.isPending ? (
+            <Skeleton className="h-5 w-24" />
+          ) : (
+            <Badge tone={overview.agentStatus === 'online' ? 'success' : 'warning'}>
+              Gateway {overview.agentStatus}
+            </Badge>
+          )}
+        </div>
+        <Link className={buttonVariants({ variant: 'primary' })} to="/proxy-hosts">
+          <Network className="size-4" /> Proxy hosts
+        </Link>
+      </header>
+
+      {overviewQuery.isError && (
+        <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-3">
+          <span>Unable to refresh overview metrics.</span>
+          <Button onClick={() => void overviewQuery.refetch()} size="sm">
+            <RefreshCw className="size-3.5" /> Retry
+          </Button>
+        </Alert>
+      )}
+
+      {(issueHosts.length > 0 || pendingRemovals.length > 0) && (
+        <Alert variant="warning" className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div className="text-sm">
+              {issueHosts.length > 0 && (
+                <p>
+                  <strong className="font-semibold">{issueHosts.length} {issueHosts.length === 1 ? 'host needs' : 'hosts need'} attention</strong>
+                  {': '}
+                  {issueHosts.slice(0, 3).map((host) => host.primaryDomain).join(', ')}
+                  {issueHosts.length > 3 ? ` +${issueHosts.length - 3} more` : ''}.
+                </p>
+              )}
+              {pendingRemovals.length > 0 && (
+                <p className="text-xs text-muted">
+                  Pending removal on gateway: {pendingRemovals.join(', ')}.
+                </p>
+              )}
+            </div>
+          </div>
+          <Link className={buttonVariants({ variant: 'secondary', size: 'sm' })} to="/proxy-hosts">
+            Review hosts <ArrowRight className="size-3.5" />
+          </Link>
+        </Alert>
+      )}
+
+      <Card className="grid divide-y sm:grid-cols-2 sm:divide-y-0 xl:grid-cols-4 xl:divide-x">
+        <StatCell
+          label="Proxy hosts"
+          loading={overviewQuery.isPending}
+          note={hostsQuery.isSuccess ? (disabledCount > 0 ? `${enabledCount} enabled, ${disabledCount} disabled` : `${enabledCount} enabled`) : undefined}
+          value={overview.proxyHosts}
+        />
+        <StatCell
+          className="sm:border-l xl:border-l-0"
+          label="Certificates"
+          loading={overviewQuery.isPending}
+          note={hostsQuery.isSuccess && allHosts.length > 0 ? `${httpsPercent}% HTTPS coverage` : 'No routes yet'}
+          value={overview.certificates}
+        />
+        <StatCell
+          className="sm:border-t xl:border-t-0"
+          label="Protected routes"
+          loading={hostsQuery.isPending}
+          note="WAF, rate limit, or IP rules"
+          value={protectedCount}
+        />
+        <StatCell
+          className="sm:border-t sm:border-l xl:border-t-0 xl:border-l-0"
+          label="Blocked today"
+          loading={overviewQuery.isPending}
+          note="Rejected by gateway policy"
+          value={overview.blockedToday}
+        />
+      </Card>
+
+      <section className={showGateway ? 'grid items-start gap-5 xl:grid-cols-[1.45fr_1fr]' : ''}>
+        <Card className="overflow-hidden">
+          <div className="flex items-center justify-between gap-3 border-b px-5 py-4">
+            <div>
+              <h3 className="text-sm font-semibold">Routes</h3>
+              <p className="mt-0.5 text-xs text-muted">
+                {hostsQuery.isSuccess
+                  ? `Showing ${sortedHosts.length} of ${allHosts.length} ${allHosts.length === 1 ? 'host' : 'hosts'}`
+                  : 'Configured reverse proxy hosts'}
+              </p>
+            </div>
+            <Link className={buttonVariants({ variant: 'ghost', size: 'sm' })} to="/proxy-hosts">
+              View all <ArrowRight className="size-3.5" />
+            </Link>
+          </div>
+
+          {hostsQuery.isPending ? (
+            <div className="space-y-3 p-5" role="status" aria-label="Loading routes">
+              <span className="sr-only">Loading routes…</span>
+              {[1, 2, 3, 4].map((row) => <Skeleton className="h-10" key={row} />)}
+            </div>
+          ) : hostsQuery.isError ? (
+            <div className="p-5">
+              <Alert variant="destructive" className="flex items-center justify-between gap-3">
+                <span>Unable to load proxy hosts.</span>
+                <Button onClick={() => void hostsQuery.refetch()} size="sm">Retry</Button>
+              </Alert>
+            </div>
+          ) : sortedHosts.length === 0 ? (
+            <Empty className="min-h-56">
+              <div className="grid size-10 place-items-center rounded-lg border bg-background text-muted">
+                <Network className="size-5" />
+              </div>
+              <p className="text-sm font-semibold">No proxy hosts configured</p>
+              <p className="max-w-xs text-xs text-muted">Add a domain and point it to an internal service to publish your first route.</p>
+              <Link className={buttonVariants({ variant: 'primary', size: 'sm' })} to="/proxy-hosts">
+                Add proxy host
+              </Link>
+            </Empty>
+          ) : (
+            <Table aria-label="Proxy hosts summary">
+              <TableHeader className="bg-background/50">
+                <TableRow>
+                  <TableHead className="pl-5">Domain</TableHead>
+                  <TableHead className="hidden sm:table-cell">Backend</TableHead>
+                  <TableHead>SSL</TableHead>
+                  <TableHead className="pr-5 text-right">Status</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {sortedHosts.map((host) => (
+                  <TableRow key={host.id}>
+                    <TableCell className={`pl-5 ${host.enabled ? '' : 'opacity-60'}`}>
+                      <p className="font-semibold">{host.primaryDomain}</p>
+                      {!workspaceId && (
+                        <p className="mt-0.5 text-xs text-muted">{host.application}</p>
+                      )}
+                    </TableCell>
+                    <TableCell className="hidden font-mono text-xs text-muted sm:table-cell">
+                      {host.upstreamUrl}
+                    </TableCell>
+                    <TableCell>
+                      <HostSSLBadge host={host} />
+                    </TableCell>
+                    <TableCell className="pr-5 text-right">
+                      <HostStatusBadge host={host} />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </Card>
+
+        {showGateway && (
+          <DeploymentPanel
+            agentOnline={overview.agentStatus === 'online'}
+            canDeploy={canDeploy}
+            error={retryMutation.error}
+            latest={latestDeployment}
+            loading={deploymentsQuery.isPending}
+            pending={retryMutation.isPending}
+            recent={recentDeployments}
+            onRetry={() => retryMutation.mutate()}
+          />
+        )}
+      </section>
+    </div>
+  )
+}
+
+function hostPriority(host: ProxyHost) {
+  if (host.configurationStatus === 'failed' || host.tlsStatus === 'failed') return 0
+  if (host.configurationStatus !== 'active' || host.tlsStatus === 'pending') return 1
+  if (host.enabled) return 2
+  return 3
+}
+
+function StatCell({
+  className = '',
+  label,
+  loading,
+  note,
+  value,
+}: {
+  className?: string
+  label: string
+  loading?: boolean
+  note?: string
+  value: number
+}) {
+  return (
+    <div className={`px-5 py-4 ${className}`}>
+      <p className="text-xs font-medium text-muted">{label}</p>
+      {loading ? (
+        <Skeleton className="mt-2 h-8 w-14" />
+      ) : (
+        <p className="mt-1.5 text-2xl font-semibold tracking-[-0.03em] tabular-nums">{value}</p>
+      )}
+      {note && <p className="mt-1 text-xs text-muted">{note}</p>}
+    </div>
+  )
+}
+
+function HostSSLBadge({ host }: { host: ProxyHost }) {
+  if (host.tlsStatus === 'failed') return <Badge tone="danger">Failed</Badge>
+  if (host.tlsStatus === 'pending') return <Badge tone="warning">Pending</Badge>
+  if (host.tlsMode === 'off') return <span className="text-xs text-muted">HTTP</span>
+  return (
+    <span className="inline-flex items-center gap-1 text-xs font-medium text-foreground">
+      <Lock className="size-3 text-emerald-600 dark:text-emerald-400" />
+      HTTPS
+    </span>
+  )
+}
+
+function HostStatusBadge({ host }: { host: ProxyHost }) {
+  if (!host.enabled && host.configurationStatus === 'active') return <Badge>Disabled</Badge>
+  const tone = host.configurationStatus === 'active' ? 'success' : host.configurationStatus === 'failed' ? 'danger' : 'warning'
+  return (
+    <Badge className="capitalize" tone={tone}>
+      {host.configurationStatus === 'pending' ? 'Queued' : host.configurationStatus}
+    </Badge>
+  )
+}
+
 function DeploymentPanel({
   agentOnline,
   canDeploy,
@@ -224,6 +343,7 @@ function DeploymentPanel({
   latest,
   loading,
   pending,
+  recent,
   onRetry,
 }: {
   agentOnline: boolean
@@ -232,52 +352,55 @@ function DeploymentPanel({
   latest?: Deployment
   loading: boolean
   pending: boolean
+  recent: Deployment[]
   onRetry: () => void
 }) {
   return (
     <Card className="overflow-hidden">
-      <div className="flex items-start justify-between gap-4 border-b px-5 py-4">
+      <div className="flex items-center justify-between gap-3 border-b px-5 py-4">
         <div>
-          <h3 className="font-bold">NGINX configuration</h3>
-          <p className="mt-1 text-xs leading-5 text-muted">Saved changes reconcile automatically into one validated, immutable revision.</p>
+          <h3 className="text-sm font-semibold">NGINX configuration</h3>
+          <p className="mt-0.5 text-xs text-muted">Atomic validation and reload status</p>
         </div>
         {latest && <DeploymentBadge status={latest.status} />}
       </div>
       <div className="p-5">
         {loading ? (
           <div className="space-y-3" role="status" aria-label="Loading configuration state">
-            <Skeleton className="h-3.5 w-28" />
+            <span className="sr-only">Loading configuration state…</span>
             <Skeleton className="h-4 w-3/4" />
-            <Skeleton className="h-3.5 w-1/2" />
+            <Skeleton className="h-20 w-full" />
           </div>
         ) : latest ? (
           <div className="space-y-4">
-            <div>
-              <p className="text-xs font-bold tracking-wide text-muted uppercase">Latest revision</p>
-              <p className="mt-1.5 break-all font-mono text-xs">{latest.revision}</p>
-            </div>
-            <dl className="grid grid-cols-2 gap-3 rounded-lg border bg-background/50 p-3 text-xs">
+            <dl className="grid grid-cols-2 gap-3 rounded-lg border bg-background/50 p-3.5 text-xs">
               <div>
                 <dt className="text-muted">Generation</dt>
-                <dd className="mt-0.5 font-semibold tabular-nums">{latest.generation}</dd>
+                <dd className="mt-0.5 font-semibold tabular-nums">#{latest.generation}</dd>
               </div>
               <div>
-                <dt className="text-muted">Active generation</dt>
-                <dd className="mt-0.5 font-semibold tabular-nums">{latest.activeGeneration ?? 'None'}</dd>
-              </div>
-              <div className="col-span-2 border-t pt-2.5">
-                <dt className="text-muted">Updated</dt>
-                <dd className="mt-0.5 font-medium tabular-nums">{formatDeploymentTime(latest.createdAt)}</dd>
-              </div>
-              <div className="col-span-2 border-t pt-2.5">
-                <dt className="text-muted">Trigger</dt>
-                <dd className="mt-0.5 font-medium wrap-anywhere">
-                  {[triggerLabels[latest.trigger ?? ''], latest.domain, latest.workspace, latest.actor].filter(Boolean).join(', ') || 'Unknown'}
+                <dt className="text-muted">Active</dt>
+                <dd className="mt-0.5 font-semibold tabular-nums">
+                  {latest.activeGeneration ? `#${latest.activeGeneration}` : 'None'}
                 </dd>
               </div>
+              <div className="col-span-2 border-t pt-2.5">
+                <dt className="text-muted">Last change</dt>
+                <dd className="mt-0.5 font-medium wrap-anywhere">
+                  {[triggerLabels[latest.trigger ?? ''], latest.domain, latest.actor].filter(Boolean).join(', ') || 'Unknown'}
+                </dd>
+                <dd className="mt-0.5 text-muted tabular-nums">{formatDeploymentTime(latest.createdAt)}</dd>
+              </div>
+              <div className="col-span-2 border-t pt-2.5">
+                <dt className="text-muted">Revision</dt>
+                <dd className="mt-0.5 break-all font-mono text-[11px] text-foreground">{latest.revision}</dd>
+              </div>
             </dl>
+
             {latest.status === 'failed' && (
-              <p className="text-sm leading-5">Validation covers all workspaces. The triggering change may be unrelated to the failure. <Link className="underline" to="/proxy-hosts">Review proxy hosts</Link> and fix or disable the affected route. Saving retries the full configuration.</p>
+              <p className="text-xs leading-5 text-muted">
+                Validation covers all workspaces. <Link className="font-medium text-foreground underline" to="/proxy-hosts">Review proxy hosts</Link> to fix or disable the affected route.
+              </p>
             )}
             {latest.errorMessage && (
               <Alert variant="destructive" className="p-3 text-xs leading-5">
@@ -286,22 +409,54 @@ function DeploymentPanel({
             )}
           </div>
         ) : (
-          <p className="text-sm leading-6 text-muted">No configuration revision exists yet. Creating a proxy host will apply the first revision automatically.</p>
+          <p className="text-sm leading-6 text-muted">
+            No revision applied yet. Saving a proxy host creates and validates the first revision automatically.
+          </p>
         )}
+
         {error && (
           <p className="mt-3 text-xs text-danger" role="alert">
             {error instanceof APIError ? error.message : 'Configuration retry failed'}
           </p>
         )}
         {latest?.status === 'failed' && (
-          <Button className="mt-5 w-full" disabled={!agentOnline || !canDeploy || pending} onClick={onRetry} variant="primary">
+          <Button className="mt-4 w-full" disabled={!agentOnline || !canDeploy || pending} onClick={onRetry} variant="primary">
             {pending ? <Spinner aria-hidden="true" /> : <RefreshCw className="size-4" />}
             {pending ? 'Retrying…' : 'Retry all workspaces'}
           </Button>
         )}
-        {latest?.status === 'retrying' && <p className="mt-4 text-xs leading-5 text-muted">The gateway is temporarily unavailable. Retry runs automatically while the last valid revision remains active.</p>}
-        {latest?.status === 'failed' && !agentOnline && <p className="mt-2 text-center text-[11px] text-muted">Gateway agent must be online before retrying.</p>}
-        {latest?.status === 'failed' && !canDeploy && <p className="mt-2 text-center text-[11px] text-muted">Your role cannot retry gateway configuration.</p>}
+        {latest?.status === 'retrying' && (
+          <p className="mt-3 text-xs leading-5 text-muted">
+            Retrying automatically while the last valid revision stays active.
+          </p>
+        )}
+        {latest?.status === 'failed' && !agentOnline && (
+          <p className="mt-2 text-center text-[11px] text-muted">Gateway agent must be online before retrying.</p>
+        )}
+        {latest?.status === 'failed' && !canDeploy && (
+          <p className="mt-2 text-center text-[11px] text-muted">Your role cannot retry gateway configuration.</p>
+        )}
+
+        {recent.length > 0 && (
+          <div className="mt-5 border-t pt-4">
+            <p className="text-xs font-medium text-muted">Recent revisions</p>
+            <ul className="mt-2.5 divide-y text-xs">
+              {recent.map((item) => (
+                <li className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0" key={item.id}>
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">
+                      <span className="font-mono text-muted tabular-nums">#{item.generation}</span>{' '}
+                      {triggerLabels[item.trigger ?? ''] || 'Revision'}
+                      {item.domain ? ` (${item.domain})` : ''}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted tabular-nums">{formatDeploymentTime(item.createdAt)}</p>
+                  </div>
+                  <DeploymentBadge status={item.status} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
     </Card>
   )
@@ -310,7 +465,7 @@ function DeploymentPanel({
 function DeploymentBadge({ status }: { status: Deployment['status'] }) {
   const tone = status === 'succeeded' ? 'success' : status === 'failed' ? 'danger' : 'warning'
   const Icon = status === 'succeeded' ? CheckCircle2 : status === 'failed' ? XCircle : Clock3
-  return <Badge tone={tone}><Icon className="mr-1 size-3" /> {status.replace('_', ' ')}</Badge>
+  return <Badge tone={tone}><Icon className="mr-0.5 size-3" /> {status.replace('_', ' ')}</Badge>
 }
 
 function formatDeploymentTime(value: string) {

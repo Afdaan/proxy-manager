@@ -46,6 +46,7 @@ func main() {
 	agentToken := os.Getenv("PROXY_MANAGER_AGENT_TOKEN")
 	reconciler := httpapi.NewReconciler(dataStore, agentSocket, agentToken)
 	go reconciler.Run(runtimeCtx)
+	go reconciler.Monitor(runtimeCtx)
 
 	address := valueOrDefault("PROXY_MANAGER_HTTP_ADDRESS", "127.0.0.1:8080")
 	server := &http.Server{

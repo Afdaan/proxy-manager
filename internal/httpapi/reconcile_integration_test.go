@@ -32,6 +32,10 @@ func (a *reconcileAgent) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errors.New("agent offline")
 	}
 	res := &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}
+	if req.URL.Path == "/v1/certificates/status" {
+		res.Body = io.NopCloser(strings.NewReader(`{"exists":true,"issuer":"Test CA"}`))
+		return res, nil
+	}
 	if req.URL.Path == "/v1/certificates/issue" {
 		res.StatusCode = http.StatusUnprocessableEntity
 		res.Body = io.NopCloser(strings.NewReader(`{"error":"ACME challenge failed"}`))
@@ -267,5 +271,54 @@ func TestWorkspaceReconciliation(t *testing.T) {
 	assertActive(restored.Deployment.Generation, 6, "a.example.org", "b.example.org")
 	if _, err := s.RollbackHost(ctx, admin, revisions[1].Generation, restore); !errors.Is(err, store.ErrStaleVersion) {
 		t.Fatalf("stale rollback: %v", err)
+	}
+
+	targets, err := s.MonitorTargets(ctx)
+	check(err)
+	var target store.MonitorTarget
+	for _, candidate := range targets {
+		if candidate.ID == first.ProxyHost.ID {
+			target = candidate
+		}
+	}
+	if len(target.URLs) != 1 {
+		t.Fatalf("monitor targets: %+v", targets)
+	}
+	for i, want := range []string{"online", "degraded", "degraded", "offline", "online"} {
+		n := 0
+		if want == "online" {
+			n = 1
+		}
+		check(s.RecordHealth(ctx, target, n, 12))
+		ops, err := s.Operations(ctx, member, "")
+		check(err)
+		if len(ops) != 1 || ops[0].ID != target.ID || ops[0].Health.Status != want {
+			t.Fatalf("round %d: %+v", i, ops)
+		}
+		h := ops[0].Health
+		if i == 4 && (len(h.Events) != 3 || *h.Day != 40 || *h.Week != 40) {
+			t.Fatalf("unexpected history: %+v", h)
+		}
+	}
+	exec("UPDATE health_samples SET checked_at=checked_at-interval '3 minutes'")
+	ops, err := s.Operations(ctx, member, a)
+	check(err)
+	if ops[0].Health.Status != "unknown" {
+		t.Fatalf("stale health: %+v", ops)
+	}
+
+	// No network traffic. Protected targets still get local certificate metadata.
+	exec("UPDATE gateway_state SET protected_networks=ARRAY['192.168.1.5/32']")
+	targets, err = s.MonitorTargets(ctx)
+	check(err)
+	if len(targets) != 1 || !targets[0].Automatic || len(targets[0].URLs) != 0 {
+		t.Fatalf("unexpected protected targets: %+v", targets)
+	}
+	check(r.monitorRound(ctx))
+	req = httptest.NewRequestWithContext(context.WithValue(ctx, authContextKey{}, auth), http.MethodGet, "/api/v1/operations?workspaceId="+b, nil)
+	rec = httptest.NewRecorder()
+	Server{Store: s, Reconciler: r}.operations(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Test CA") || strings.Contains(rec.Body.String(), "a.example.org") {
+		t.Fatalf("certificate overview: %s", rec.Body)
 	}
 }

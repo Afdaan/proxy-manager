@@ -78,11 +78,10 @@ func (s Server) checkUpstreams(w http.ResponseWriter, r *http.Request) {
 	if s.writeProxyHostError(w, r, s.Store.AuthorizeProbe(ctx, user, in.ApplicationID, site)) {
 		return
 	}
-	if _, busy := probeUsers.LoadOrStore(user, true); busy {
-		writeError(w, 429, "busy", "Wait before checking again.")
+	if !reserveProbe(w, user) {
 		return
 	}
-	defer func() { time.AfterFunc(2*time.Second, func() { probeUsers.Delete(user) }) }()
+	defer releaseProbe(user)
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	checks := make([]upstreamCheck, len(targets))
@@ -102,7 +101,20 @@ func (s Server) checkUpstreams(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"checks": checks})
 }
 
+func reserveProbe(w http.ResponseWriter, user string) bool {
+	if _, busy := probeUsers.LoadOrStore(user, true); busy {
+		writeError(w, 429, "busy", "Wait before checking again.")
+		return false
+	}
+	return true
+}
+func releaseProbe(user string) { time.AfterFunc(2*time.Second, func() { probeUsers.Delete(user) }) }
+
 func probe(ctx context.Context, domain, target string) upstreamCheck {
+	return inspectUpstream(ctx, domain, target, nil)
+}
+
+func inspectUpstream(ctx context.Context, domain, target string, details *diagnosticReport) upstreamCheck {
 	start := time.Now()
 	result := upstreamCheck{URL: target, Status: "offline", CheckedAt: start.UTC()}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -134,7 +146,11 @@ func probe(ctx context.Context, domain, target string) upstreamCheck {
 		}
 		return result
 	}
-	resp.Body.Close()
+	if details != nil {
+		details.inspect(&transport, resp)
+	} else {
+		resp.Body.Close()
+	}
 	result.HTTPStatus = resp.StatusCode
 	result.Status = "online"
 	if resp.StatusCode >= 500 {

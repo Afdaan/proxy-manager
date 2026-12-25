@@ -34,6 +34,8 @@ func (server Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/auth/me", server.authenticate(server.me))
 	mux.HandleFunc("POST /api/v1/auth/logout", server.authenticate(server.requireCSRF(server.logout)))
 	mux.HandleFunc("GET /api/v1/overview", server.authenticate(server.overview))
+	mux.HandleFunc("GET /api/v1/operations", server.authenticate(server.operations))
+	mux.HandleFunc("POST /api/v1/proxy-hosts/{proxyHostID}/diagnostics", server.authenticate(server.requireCSRF(server.diagnostics)))
 	mux.HandleFunc("POST /api/v1/workspaces", server.authenticate(server.requireCSRF(server.createWorkspace)))
 	mux.HandleFunc("PUT /api/v1/workspaces/{workspaceID}", server.authenticate(server.requireCSRF(server.renameWorkspace)))
 	mux.HandleFunc("GET /api/v1/admin/protected-networks", server.authenticate(server.gatewayNetworks))

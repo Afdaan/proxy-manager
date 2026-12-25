@@ -222,6 +222,42 @@ export interface ProxyHostHistoryEntry {
   site: ProxyHostHistorySite
 }
 
+export interface OperationsHealthEvent {
+  status: string
+  at: string
+}
+
+export interface OperationsHostHealth {
+  status: 'online' | 'offline' | 'degraded' | 'unknown' | 'disabled'
+  checkedAt?: string
+  latencyMs?: number
+  uptime24h?: number
+  uptime7d?: number
+  events?: OperationsHealthEvent[]
+}
+
+export interface OperationsHost extends ProxyHost {
+  health: OperationsHostHealth
+  certificateInfo?: CertificateInfo
+}
+
+export interface OperationsOverview {
+  hosts: OperationsHost[]
+}
+
+export interface ProxyHostDiagnosticsResult {
+  check: UpstreamHealthCheck
+  dns: {
+    a: string[]
+    aaaa: string[]
+    cname: string
+  }
+  headers: Record<string, string>
+  redirects: string[]
+  chain: CertificateInfo[]
+  notice?: string
+}
+
 export class APIError extends Error {
   status: number
   code: string
@@ -331,6 +367,20 @@ export function rollbackProxyHost(
   return request<CreateProxyHostResult>(`/api/v1/proxy-hosts/${encodeURIComponent(proxyHostId)}/rollback`, {
     method: 'POST',
     body: JSON.stringify(input),
+  })
+}
+
+export function getOperations(workspaceId: string): Promise<OperationsOverview> {
+  return request<OperationsOverview>('/api/v1/operations' + workspaceQuery(workspaceId))
+}
+
+export function runProxyHostDiagnostics(
+  proxyHostId: string,
+  index: number,
+): Promise<ProxyHostDiagnosticsResult> {
+  return request<ProxyHostDiagnosticsResult>(`/api/v1/proxy-hosts/${encodeURIComponent(proxyHostId)}/diagnostics`, {
+    method: 'POST',
+    body: JSON.stringify({ index }),
   })
 }
 

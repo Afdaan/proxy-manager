@@ -25,3 +25,25 @@ func TestProbe(t *testing.T) {
 		t.Fatal(result)
 	}
 }
+
+func TestDiagnosticsRedirectBoundary(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Set-Cookie", "secret")
+		w.Header().Set("Content-Type", "text/plain")
+		if r.URL.RawQuery != "" {
+			t.Error("query forwarded")
+		}
+		if r.URL.Path == "/" {
+			w.Header().Set("Location", "/next?token=secret")
+		} else {
+			w.Header().Set("Location", "http://127.0.0.1:1/blocked")
+		}
+		w.WriteHeader(302)
+	}))
+	defer srv.Close()
+	d := diagnosticReport{Headers: make(map[string]string)}
+	result := inspectUpstream(t.Context(), "example.org", srv.URL, &d)
+	if result.HTTPStatus != 302 || len(d.Redirects) != 2 || d.Redirects[0] != srv.URL+"/next" || d.Headers["Set-Cookie"] != "" || d.Headers["Content-Type"] != "text/plain" || !strings.Contains(d.Notice, "external") {
+		t.Fatalf("%+v %+v", result, d)
+	}
+}

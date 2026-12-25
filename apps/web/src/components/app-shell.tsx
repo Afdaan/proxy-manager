@@ -3,7 +3,7 @@ import { Link, Outlet, useLocation } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { WorkspaceContext } from '../lib/workspace'
 import { Select, SelectItem } from './ui/select'
-import { Activity, AlertTriangle, Boxes, LogOut, Network, RefreshCw, ShieldCheck, UsersRound } from 'lucide-react'
+import { Activity, AlertTriangle, Boxes, HeartPulse, LogOut, Network, RefreshCw, ShieldCheck, UsersRound } from 'lucide-react'
 
 import { APIError, getApplications, getCurrentUser, logout } from '../api/client'
 import { cn } from '../lib/utils'
@@ -22,6 +22,7 @@ import { Tooltip, TooltipProvider } from './ui/tooltip'
 const navigation = [
   { to: '/', label: 'Overview', icon: Activity },
   { to: '/proxy-hosts', label: 'Proxy hosts', icon: Network },
+  { to: '/operations', label: 'Operations', icon: HeartPulse },
   { to: '/security', label: 'Security', icon: ShieldCheck },
   { to: '/access', label: 'Access', icon: UsersRound },
 ] as const

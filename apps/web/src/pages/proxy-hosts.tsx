@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useWorkspace } from '../lib/workspace'
 import { Link } from '@tanstack/react-router'
-import { Activity, ChevronDown, Lock, Network, Pencil, Plus, Search, Server, SlidersHorizontal, Trash2, X } from 'lucide-react'
+import { Activity, ChevronDown, HeartPulse, Lock, Network, Pencil, Plus, Search, Server, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 
 import {
@@ -10,6 +10,7 @@ import {
   deleteProxyHost,
   getDeployments,
   getHostRequests,
+  getOperations,
   getProxyHost,
   getProxyHosts,
   requestAutomaticCertificate,
@@ -20,6 +21,7 @@ import {
   type CreateProxyHostInput,
   type CreateProxyHostResult,
   type Deployment,
+  type OperationsHostHealth,
   type ProxyHost,
   type ProxyHostDetail,
   type ProxyHostList,
@@ -47,10 +49,11 @@ import { Tooltip, TooltipProvider } from '../components/ui/tooltip'
 import { Textarea } from '../components/ui/textarea'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
+import { buttonVariants } from '../components/ui/button-variants'
 import { Card } from '../components/ui/card'
 import { buildUpstreamURL, certificateForNewHost, type CertificateOptions, isIPLiteralURL, isIPv6Literal, mergeSavedHost, parseUpstreamURL, splitEntries } from '../lib/proxy-host-form'
 import { cn } from '../lib/utils'
-import { HealthCheckResult, HostHealthPanel, HostHistoryPanel } from './proxy-host-panels'
+import { HealthCheckResult, HostHistoryPanel } from './proxy-host-panels'
 
 const defaultBackend = (): UpstreamInput => ({
   url: '',
@@ -109,6 +112,15 @@ export function ProxyHostsPage() {
   })
   const hostRows = hostsQuery.data?.proxyHosts
   const removals = hostsQuery.data?.pendingRemovals ?? []
+  const operationsQuery = useQuery({
+    queryKey: ['operations', scopeKey],
+    queryFn: () => getOperations(workspaceId),
+    retry: false,
+  })
+  const healthByHostId = useMemo(
+    () => new Map<string, OperationsHostHealth>((operationsQuery.data?.hosts ?? []).map((item) => [item.id, item.health])),
+    [operationsQuery.data],
+  )
   const detailQuery = useQuery({
     queryKey: ['proxy-host', editingHostID, scopeKey],
     queryFn: () => getProxyHost(editingHostID, workspaceId),
@@ -310,11 +322,25 @@ export function ProxyHostsPage() {
           )}
           {editingHostID && detailQuery.data && (
             <>
-              <HostHealthPanel
-                canWrite={Boolean(applications.find((app) => app.id === detailQuery.data.applicationId)?.canWrite)}
-                id={editingHostID}
-                key={`health-${editingHostID}`}
-              />
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-background/40 px-5 py-3 text-xs">
+                <span className="text-muted">Monitor uptime, expiry, and diagnostics in Operations.</span>
+                <div className="flex flex-wrap gap-2">
+                  <Link
+                    className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+                    search={{ tab: 'health', host: detailQuery.data.id }}
+                    to="/operations"
+                  >
+                    <HeartPulse className="size-3.5" /> Health
+                  </Link>
+                  <Link
+                    className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+                    search={{ tab: 'diagnostics', host: detailQuery.data.id }}
+                    to="/operations"
+                  >
+                    <Activity className="size-3.5" /> Diagnostics
+                  </Link>
+                </div>
+              </div>
               <HostHistoryPanel
                 canWrite={Boolean(applications.find((app) => app.id === detailQuery.data.applicationId)?.canWrite)}
                 host={detailQuery.data}
@@ -470,35 +496,65 @@ export function ProxyHostsPage() {
                         {host.rateLimitEnabled && <Badge tone="success">Rate limit</Badge>}
                       </div>
                     </TableCell>
-                    <TableCell className="max-md:text-right"><ConfigurationBadge host={host} /></TableCell>
-                    <TableCell className="text-right max-md:col-start-2 max-md:row-start-1 md:pr-5">
-                      {host.canWrite && (
-                        <div className="flex justify-end gap-1">
-                          <Tooltip content="Edit host">
-                            <Button
-                              aria-label={`Edit ${host.primaryDomain}`}
-                              onClick={() => { resetMutations(); setEditingHostID(host.id) }}
-                              size="icon"
-                              variant="ghost"
+                    <TableCell className="max-md:text-right">
+                      <div className="flex flex-wrap items-center gap-1.5 max-md:justify-end">
+                        <ConfigurationBadge host={host} />
+                        {(() => {
+                          const health = healthByHostId.get(host.id)
+                          if (!health || health.status === 'unknown' || health.status === 'disabled') return null
+                          const tone = health.status === 'online' ? 'success' : health.status === 'degraded' ? 'warning' : 'danger'
+                          return (
+                            <Link
+                              aria-label={`Open health monitor for ${host.primaryDomain}`}
+                              search={{ tab: 'health', host: host.id }}
+                              to="/operations"
                             >
-                              <Pencil className="size-4" />
-                            </Button>
-                          </Tooltip>
-                          {applications.some((app) => app.id === host.applicationId && app.canDelete) && (
-                            <Tooltip content="Delete host">
+                              <Badge className="capitalize" tone={tone}>{health.status}</Badge>
+                            </Link>
+                          )
+                        })()}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right max-md:col-start-2 max-md:row-start-1 md:pr-5">
+                      <div className="flex justify-end gap-1">
+                        <Tooltip content="Open in Operations">
+                          <Link
+                            aria-label={`Operations for ${host.primaryDomain}`}
+                            className={buttonVariants({ variant: 'ghost', size: 'icon' })}
+                            search={{ tab: 'health', host: host.id }}
+                            to="/operations"
+                          >
+                            <HeartPulse className="size-4" />
+                          </Link>
+                        </Tooltip>
+                        {host.canWrite && (
+                          <>
+                            <Tooltip content="Edit host">
                               <Button
-                                aria-label={`Delete ${host.primaryDomain}`}
-                                className="text-danger hover:bg-danger/10 hover:text-danger"
-                                onClick={() => setDeleteTarget(host)}
+                                aria-label={`Edit ${host.primaryDomain}`}
+                                onClick={() => { resetMutations(); setEditingHostID(host.id) }}
                                 size="icon"
                                 variant="ghost"
                               >
-                                <Trash2 className="size-4" />
+                                <Pencil className="size-4" />
                               </Button>
                             </Tooltip>
-                          )}
-                        </div>
-                      )}
+                            {applications.some((app) => app.id === host.applicationId && app.canDelete) && (
+                              <Tooltip content="Delete host">
+                                <Button
+                                  aria-label={`Delete ${host.primaryDomain}`}
+                                  className="text-danger hover:bg-danger/10 hover:text-danger"
+                                  onClick={() => setDeleteTarget(host)}
+                                  size="icon"
+                                  variant="ghost"
+                                >
+                                  <Trash2 className="size-4" />
+                                </Button>
+                              </Tooltip>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -684,14 +740,10 @@ function HostForm({
 
   const certificateMessage = certificateError instanceof APIError ? certificateError.message : host?.tls.error
   const certificate = host?.certificateInfo
-  const certExpiryMs = certificate?.exists && certificate.expiresAt ? Date.parse(certificate.expiresAt) : Number.NaN
-  const certDaysRemaining = Number.isNaN(certExpiryMs) ? null : Math.ceil((certExpiryMs - checkedAt) / (1000 * 60 * 60 * 24))
   const certificateProblem = host?.tls.mode === 'automatic' && host.tls.ready && (
     !certificate ? 'unverified' : !certificate.exists ? 'missing' :
-      certDaysRemaining !== null && certDaysRemaining <= 0 ? 'expired' : null
+      certificate.expiresAt && Date.parse(certificate.expiresAt) <= checkedAt ? 'expired' : null
   )
-  const certificateExpiringSoon = !certificateProblem && host?.tls.mode === 'automatic' && host.tls.ready
-    && certDaysRemaining !== null && certDaysRemaining <= 30
   const primaryBackendURL = buildUpstreamURL(scheme, destHost, destPort)
   const canWriteHost = Boolean(workspace?.canWrite)
   const primaryIsIPLiteral = isIPLiteralURL(primaryBackendURL)
@@ -795,34 +847,30 @@ function HostForm({
               {certificateError && <p role="alert" className="text-sm text-danger">Host saved. Certificate request failed.</p>}
               <div className="flex flex-wrap items-center gap-2">
                 <p className="flex items-center gap-2 text-sm font-bold"><Lock className="size-4" /> Public HTTPS (SSL)</p>
-                <Badge tone={certificateProblem || host.tls.status === 'failed' ? 'danger' : certificateExpiringSoon ? 'warning' : host.tls.ready ? 'success' : 'warning'}>
-                  {certificateProblem || (certificateExpiringSoon ? 'expiring soon' : host.tls.mode === 'custom' ? 'custom' : host.tls.ready ? 'configured' : host.tls.status || 'off')}
+                <Badge tone={certificateProblem || host.tls.status === 'failed' ? 'danger' : host.tls.ready ? 'success' : 'warning'}>
+                  {certificateProblem || (host.tls.mode === 'custom' ? 'custom' : host.tls.ready ? 'configured' : host.tls.status || 'off')}
                 </Badge>
               </div>
               {host.tls.mode === 'custom' ? (
                 <p className="text-xs text-muted">Custom certificate configured on the gateway. Automatic Let’s Encrypt issuance is disabled to preserve it.</p>
               ) : (
-                <>
-                  <p className="text-xs text-muted">
-                    {certificateError || host.tls.error
-                      ? certificateMessage || 'Could not confirm the certificate request.'
-                      : certificateProblem
-                        ? 'Check the certificate on the gateway before relying on HTTPS.'
-                        : host.tls.ready
-                          ? `HTTPS configured on port 443${host.tls.redirectHttp ? ' with HTTP to HTTPS redirect' : ' (HTTP redirect off)'}.`
-                          : canRequestSSL ? 'Issue a Let’s Encrypt certificate after DNS points to this server.' : 'Certificate requests are unavailable for this workspace or role.'}
-                  </p>
-                  {host.certificateInfo?.exists && host.certificateInfo.expiresAt && (
-                    <div className="space-y-0.5 font-mono text-[11px] text-muted tabular-nums">
-                      <p>{formatCertificateExpiry(host.certificateInfo.expiresAt, checkedAt)}</p>
-                      {host.certificateInfo.issuer && <p>Issuer: {host.certificateInfo.issuer}</p>}
-                      {host.certificateInfo.domains && host.certificateInfo.domains.length > 0 && (
-                        <p className="wrap-anywhere">Covers: {host.certificateInfo.domains.join(', ')}</p>
-                      )}
-                    </div>
-                  )}
-                </>
+                <p className="text-xs text-muted">
+                  {certificateError || host.tls.error
+                    ? certificateMessage || 'Could not confirm the certificate request.'
+                    : certificateProblem
+                      ? 'Check the certificate on the gateway before relying on HTTPS.'
+                      : host.tls.ready
+                        ? `HTTPS configured on port 443${host.tls.redirectHttp ? ' with HTTP to HTTPS redirect' : ' (HTTP redirect off)'}.`
+                        : canRequestSSL ? 'Issue a Let’s Encrypt certificate after DNS points to this server.' : 'Certificate requests are unavailable for this workspace or role.'}
+                </p>
               )}
+              <Link
+                className="inline-block text-xs font-medium text-accent hover:underline"
+                search={{ tab: 'ssl', host: host.id }}
+                to="/operations"
+              >
+                View certificate expiry &amp; details in Operations
+              </Link>
             </div>
             {host.tls.mode !== 'custom' && canRequestSSL && (
               <div className="flex flex-col items-start gap-2 sm:w-72 sm:shrink-0">
@@ -1391,19 +1439,10 @@ function Field({ label, children, className = '' }: { label: string; children: R
   return <Label className={cn('block min-w-0 text-sm font-semibold', className)}>{label}<span className="mt-2 block">{children}</span></Label>
 }
 
-function formatCertificateExpiry(expiresAt: string, checkedAt: number) {
-  const date = new Date(expiresAt)
-  if (Number.isNaN(date.getTime())) {
-    return `Expires ${expiresAt}`
-  }
-  const days = Math.ceil((date.getTime() - checkedAt) / (1000 * 60 * 60 * 24))
-  const formatted = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' }).format(date)
-  return date.getTime() <= checkedAt ? `Expired on ${formatted} UTC` : `Expires ${formatted} UTC (${days}d remaining)`
-}
-
 async function invalidateGatewayQueries(queryClient: QueryClient) {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ['proxy-hosts'] }),
+    queryClient.invalidateQueries({ queryKey: ['operations'] }),
     queryClient.invalidateQueries({ queryKey: ['overview'] }),
     queryClient.invalidateQueries({ queryKey: ['deployments'] }),
   ])

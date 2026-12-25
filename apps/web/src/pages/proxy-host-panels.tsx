@@ -1,10 +1,9 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
-import { Activity, History, RotateCcw } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { History, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 
 import {
   APIError,
-  checkProxyHostHealth,
   getProxyHostHistory,
   type ProxyHostDetail,
   type ProxyHostHistoryEntry,
@@ -44,47 +43,6 @@ export function HealthCheckResult({ check, showUrl = false }: { check: UpstreamH
         </span>
       )}
     </div>
-  )
-}
-
-export function HostHealthPanel({ id, canWrite }: { id: string; canWrite: boolean }) {
-  const healthMutation = useMutation({
-    mutationFn: () => checkProxyHostHealth(id),
-  })
-
-  if (!canWrite) return null
-
-  return (
-    <Card className="space-y-3 rounded-none border-x-0 border-b-0 p-5 shadow-none">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="mr-auto">
-          <h3 className="flex items-center gap-2 text-sm font-bold">
-            <Activity className="size-4 text-muted" /> Upstream health
-          </h3>
-          <p className="mt-0.5 text-xs text-muted">Run an on-demand reachability check against saved backends.</p>
-        </div>
-        <Button disabled={healthMutation.isPending} onClick={() => healthMutation.mutate()} size="sm">
-          {healthMutation.isPending && <Spinner aria-hidden="true" />}
-          {healthMutation.isPending ? 'Checking…' : healthMutation.data ? 'Check again' : 'Check health'}
-        </Button>
-      </div>
-      {healthMutation.error && (
-        <Alert variant="destructive">
-          {healthMutation.error instanceof APIError ? healthMutation.error.message : 'Health check failed.'}
-        </Alert>
-      )}
-      {healthMutation.data && (
-        healthMutation.data.checks.length > 0 ? (
-          <div className="space-y-2">
-            {healthMutation.data.checks.map((check) => (
-              <HealthCheckResult check={check} key={check.url} showUrl />
-            ))}
-          </div>
-        ) : (
-          <p className="text-xs text-muted">No upstream checks returned.</p>
-        )
-      )}
-    </Card>
   )
 }
 

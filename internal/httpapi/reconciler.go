@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/afdaan/proxy-manager/internal/model"
@@ -25,12 +26,13 @@ type CertificateInfo struct {
 }
 
 type Reconciler struct {
-	AgentToken string
-	Store      *store.Store
-	client     *http.Client
-	certClient *http.Client
-	serial     chan struct{}
-	wake       chan struct{}
+	certificates atomic.Pointer[map[string]CertificateInfo]
+	AgentToken   string
+	Store        *store.Store
+	client       *http.Client
+	certClient   *http.Client
+	serial       chan struct{}
+	wake         chan struct{}
 }
 
 type agentCallError struct {

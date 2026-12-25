@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useWorkspace } from '../lib/workspace'
 import { Link } from '@tanstack/react-router'
-import { ChevronDown, Lock, Network, Pencil, Plus, Search, Server, SlidersHorizontal, Trash2, X } from 'lucide-react'
+import { Activity, ChevronDown, Lock, Network, Pencil, Plus, Search, Server, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 
 import {
@@ -13,6 +13,8 @@ import {
   getProxyHost,
   getProxyHosts,
   requestAutomaticCertificate,
+  rollbackProxyHost,
+  testProxyHostConnection,
   updateProxyHost,
   type Application,
   type CreateProxyHostInput,
@@ -22,6 +24,7 @@ import {
   type ProxyHostDetail,
   type ProxyHostList,
   type UpdateProxyHostInput,
+  type UpstreamHealthCheck,
   type UpstreamInput,
 } from '../api/client'
 import {
@@ -45,8 +48,9 @@ import { Textarea } from '../components/ui/textarea'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
-import { buildUpstreamURL, certificateForNewHost, type CertificateOptions, isIPv6Literal, mergeSavedHost, parseUpstreamURL, splitEntries } from '../lib/proxy-host-form'
+import { buildUpstreamURL, certificateForNewHost, type CertificateOptions, isIPLiteralURL, isIPv6Literal, mergeSavedHost, parseUpstreamURL, splitEntries } from '../lib/proxy-host-form'
 import { cn } from '../lib/utils'
+import { HealthCheckResult, HostHealthPanel, HostHistoryPanel } from './proxy-host-panels'
 
 const defaultBackend = (): UpstreamInput => ({
   url: '',
@@ -138,6 +142,11 @@ export function ProxyHostsPage() {
     mutationFn: ({ id, input }: { id: string; input: UpdateProxyHostInput }) => updateProxyHost(id, input),
     onSuccess: (result, { input }) => saved(result, input.access),
   })
+  const rollbackMutation = useMutation({
+    mutationFn: ({ id, generation, version }: { id: string; generation: number; version: number }) =>
+      rollbackProxyHost(id, { generation, version }),
+    onSuccess: (result) => saved(result),
+  })
   const certificateMutation = useMutation({
     mutationFn: ({ id, email, version, redirectHttp }: CertificateOptions & { id: string; version: number }) =>
       requestAutomaticCertificate(id, email, version, redirectHttp),
@@ -178,6 +187,7 @@ export function ProxyHostsPage() {
   function resetMutations() {
     createMutation.reset()
     updateMutation.reset()
+    rollbackMutation.reset()
     deleteMutation.reset()
     certificateMutation.reset()
   }
@@ -189,6 +199,7 @@ export function ProxyHostsPage() {
   }
 
   const busy = certificateMutation.isPending ? 'Requesting certificate'
+    : rollbackMutation.isPending ? 'Rolling back host'
     : deleteMutation.isPending ? 'Deleting host'
     : createMutation.isPending || updateMutation.isPending ? 'Saving host' : ''
 
@@ -296,6 +307,31 @@ export function ProxyHostsPage() {
                 })
               }}
             />
+          )}
+          {editingHostID && detailQuery.data && (
+            <>
+              <HostHealthPanel
+                canWrite={Boolean(applications.find((app) => app.id === detailQuery.data.applicationId)?.canWrite)}
+                id={editingHostID}
+                key={`health-${editingHostID}`}
+              />
+              <HostHistoryPanel
+                canWrite={Boolean(applications.find((app) => app.id === detailQuery.data.applicationId)?.canWrite)}
+                host={detailQuery.data}
+                key={`history-${editingHostID}-${detailQuery.data.version}`}
+                onResetRollbackError={() => rollbackMutation.reset()}
+                onRollback={(generation) => {
+                  resetMutations()
+                  rollbackMutation.mutate({
+                    id: detailQuery.data.id,
+                    generation,
+                    version: detailQuery.data.version,
+                  })
+                }}
+                rollbackError={rollbackMutation.error}
+                rollingBack={rollbackMutation.isPending}
+              />
+            </>
           )}
           {editingHostID && detailQuery.data && user?.platformAdmin && (
             <RequestLog key={editingHostID} id={editingHostID} />
@@ -619,14 +655,48 @@ function HostForm({
   const [enableSSL, setEnableSSL] = useState(false)
   const [certEmail, setCertEmail] = useState(previousRequest?.email ?? host?.tls.email ?? accountEmail ?? '')
   const [redirectHTTP, setRedirectHTTP] = useState(previousRequest?.redirectHttp ?? (host?.tls.mode === 'automatic' ? host.tls.redirectHttp : true))
+  const [testResults, setTestResults] = useState<Record<number, { url: string; check?: UpstreamHealthCheck; error?: string }>>({})
+  const [testingIndex, setTestingIndex] = useState<number | null>(null)
+
+  const testConnectionMutation = useMutation({
+    mutationFn: ({ url }: { index: number; url: string }) =>
+      testProxyHostConnection({ applicationId, primaryDomain: primaryDomain.trim(), url }),
+    onMutate: ({ index }) => {
+      setTestingIndex(index)
+    },
+    onSuccess: (data, { index, url }) => {
+      const check = data.checks[0]
+      setTestResults((current) => ({
+        ...current,
+        [index]: check ? { url, check } : { url, error: 'No check result returned.' },
+      }))
+    },
+    onError: (err, { index, url }) => {
+      setTestResults((current) => ({
+        ...current,
+        [index]: { url, error: err instanceof APIError ? err.message : 'Connection test failed.' },
+      }))
+    },
+    onSettled: () => {
+      setTestingIndex(null)
+    },
+  })
 
   const certificateMessage = certificateError instanceof APIError ? certificateError.message : host?.tls.error
   const certificate = host?.certificateInfo
+  const certExpiryMs = certificate?.exists && certificate.expiresAt ? Date.parse(certificate.expiresAt) : Number.NaN
+  const certDaysRemaining = Number.isNaN(certExpiryMs) ? null : Math.ceil((certExpiryMs - checkedAt) / (1000 * 60 * 60 * 24))
   const certificateProblem = host?.tls.mode === 'automatic' && host.tls.ready && (
     !certificate ? 'unverified' : !certificate.exists ? 'missing' :
-      certificate.expiresAt && Date.parse(certificate.expiresAt) <= checkedAt ? 'expired' : null
+      certDaysRemaining !== null && certDaysRemaining <= 0 ? 'expired' : null
   )
+  const certificateExpiringSoon = !certificateProblem && host?.tls.mode === 'automatic' && host.tls.ready
+    && certDaysRemaining !== null && certDaysRemaining <= 30
   const primaryBackendURL = buildUpstreamURL(scheme, destHost, destPort)
+  const canWriteHost = Boolean(workspace?.canWrite)
+  const primaryIsIPLiteral = isIPLiteralURL(primaryBackendURL)
+  const canTestPrimary = Boolean(canWriteHost && applicationId && primaryDomain.trim() && primaryIsIPLiteral && !disabled)
+  const primaryTest = testResults[0]?.url === primaryBackendURL ? testResults[0] : undefined
   const hasDomain = primaryDomain.trim().length > 0
   const sslReady = Boolean(canRequestSSL && hasDomain)
   const autoTLSLocked = Boolean(host && host.tls.mode === 'automatic' && host.tls.ready)
@@ -725,8 +795,8 @@ function HostForm({
               {certificateError && <p role="alert" className="text-sm text-danger">Host saved. Certificate request failed.</p>}
               <div className="flex flex-wrap items-center gap-2">
                 <p className="flex items-center gap-2 text-sm font-bold"><Lock className="size-4" /> Public HTTPS (SSL)</p>
-                <Badge tone={certificateProblem || host.tls.status === 'failed' ? 'danger' : host.tls.ready ? 'success' : 'warning'}>
-                  {certificateProblem || (host.tls.mode === 'custom' ? 'custom' : host.tls.ready ? 'configured' : host.tls.status || 'off')}
+                <Badge tone={certificateProblem || host.tls.status === 'failed' ? 'danger' : certificateExpiringSoon ? 'warning' : host.tls.ready ? 'success' : 'warning'}>
+                  {certificateProblem || (certificateExpiringSoon ? 'expiring soon' : host.tls.mode === 'custom' ? 'custom' : host.tls.ready ? 'configured' : host.tls.status || 'off')}
                 </Badge>
               </div>
               {host.tls.mode === 'custom' ? (
@@ -743,9 +813,13 @@ function HostForm({
                           : canRequestSSL ? 'Issue a Let’s Encrypt certificate after DNS points to this server.' : 'Certificate requests are unavailable for this workspace or role.'}
                   </p>
                   {host.certificateInfo?.exists && host.certificateInfo.expiresAt && (
-                    <p className="font-mono text-[11px] text-muted">
-                      {formatCertificateExpiry(host.certificateInfo.expiresAt, checkedAt)}
-                    </p>
+                    <div className="space-y-0.5 font-mono text-[11px] text-muted tabular-nums">
+                      <p>{formatCertificateExpiry(host.certificateInfo.expiresAt, checkedAt)}</p>
+                      {host.certificateInfo.issuer && <p>Issuer: {host.certificateInfo.issuer}</p>}
+                      {host.certificateInfo.domains && host.certificateInfo.domains.length > 0 && (
+                        <p className="wrap-anywhere">Covers: {host.certificateInfo.domains.join(', ')}</p>
+                      )}
+                    </div>
                   )}
                 </>
               )}
@@ -768,7 +842,7 @@ function HostForm({
                     type="submit"
                     variant="primary"
                   >
-                    {busy === 'Requesting certificate' ? 'Requesting…' : host.tls.ready ? 'Check renewal' : certificateError || host.tls.status === 'failed' ? 'Retry SSL' : 'Request certificate'}
+                    {busy === 'Requesting certificate' ? 'Requesting…' : host.tls.ready ? 'Renew if due' : certificateError || host.tls.status === 'failed' ? 'Retry SSL' : 'Request certificate'}
                   </Button>
                 </div>
                 <Label className="flex items-center gap-2 text-xs font-semibold text-muted">
@@ -779,6 +853,9 @@ function HostForm({
                   />
                   Redirect HTTP to HTTPS on certificate request
                 </Label>
+                {host.tls.ready && (
+                  <p className="text-[11px] text-muted">Certbot retains valid certificates until renewal is due.</p>
+                )}
                 {hostEdited && <p className="text-xs text-muted">Save host changes before requesting a certificate.</p>}
                 {!host.enabled && <p className="text-[11px] text-muted">Enable this route before requesting a certificate.</p>}
               </div>
@@ -895,9 +972,22 @@ function HostForm({
                 )}
               </div>
             )}
-            <div className="border-t pt-4">
-              <h3 className="flex items-center gap-2 text-sm font-bold"><Server className="size-4" /> Backend</h3>
-              <p className="mt-1 text-xs text-muted">Use HTTP unless your internal service already accepts HTTPS.</p>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-bold"><Server className="size-4" /> Backend</h3>
+                <p className="mt-1 text-xs text-muted">Use HTTP unless your internal service already accepts HTTPS.</p>
+              </div>
+              {canWriteHost && (
+                <Button
+                  disabled={!canTestPrimary || testConnectionMutation.isPending}
+                  onClick={() => testConnectionMutation.mutate({ index: 0, url: primaryBackendURL })}
+                  size="sm"
+                  type="button"
+                >
+                  {testingIndex === 0 ? <Spinner aria-hidden="true" /> : <Activity className="size-3.5" />}
+                  {testingIndex === 0 ? 'Testing…' : 'Test connection'}
+                </Button>
+              )}
             </div>
             <div className="grid grid-cols-[1fr_6rem] gap-4 sm:grid-cols-[120px_1fr_110px]">
               <Field label="Protocol">
@@ -931,6 +1021,11 @@ function HostForm({
                 />
               </Field>
             </div>
+            {canWriteHost && destHost.trim() && !primaryIsIPLiteral && (
+              <p className="text-xs text-muted">Connection test supports IP literals only (IPv4 or IPv6).</p>
+            )}
+            {primaryTest?.check && <HealthCheckResult check={primaryTest.check} />}
+            {primaryTest?.error && <Alert variant="destructive">{primaryTest.error}</Alert>}
 
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Display name (optional)" className={!host && !workspaceId && writableApps.length > 1 ? 'sm:col-span-2' : ''}>
@@ -1017,30 +1112,65 @@ function HostForm({
               <section className="border-t pt-6">
                 <SectionTitle icon={Server} title="Backend pool" description="Most homelab services only need one backend. Add extra backends only when replicating the same service." />
                 <div className="mt-4 space-y-3">
-                  {backends.map((backend, index) => (
-                    <div className="grid gap-3 rounded-lg border bg-surface p-3 md:grid-cols-[minmax(0,1fr)_100px_110px_auto] md:items-end" key={index}>
-                      {index === 0 ? (
-                        <Field label="Primary backend (synced above)">
-                          <Input className="font-mono text-sm text-muted" readOnly type="text" value={primaryBackendURL || 'Enter destination above'} />
-                        </Field>
-                      ) : (
-                        <Field label={`Backend ${index + 1} URL`}>
-                          <Input className="font-mono text-sm" onChange={(event) => updateBackend(index, { url: event.target.value })} placeholder="http://192.168.1.12:8080" required type="url" value={backend.url} />
-                        </Field>
-                      )}
-                      <Field label="Weight">
-                        <Input max="100" min="1" onChange={(event) => updateBackend(index, { weight: Number(event.target.value) })} type="number" value={backend.weight} />
-                      </Field>
-                      <Label className="flex h-10 items-center gap-2 text-sm font-semibold">
-                        <Checkbox checked={backend.backup} disabled={backends.length === 1 && !backend.backup} onCheckedChange={(checked) => { setHostEdited(true); updateBackend(index, { backup: checked === true }) }} /> Backup only
-                      </Label>
-                      {index > 0 && (
-                        <Button aria-label={`Remove backend ${index + 1}`} onClick={() => { setHostEdited(true); setBackends((current) => current.filter((_, backendIndex) => backendIndex !== index)) }} type="button" variant="ghost">
-                          <Trash2 className="size-4" />
-                        </Button>
-                      )}
-                    </div>
-                  ))}
+                  {backends.map((backend, index) => {
+                    const extraUrl = backend.url.trim()
+                    const extraIsIP = index > 0 && isIPLiteralURL(extraUrl)
+                    const extraTest = index > 0 && testResults[index]?.url === extraUrl ? testResults[index] : undefined
+                    return (
+                      <div className="space-y-2.5 rounded-lg border bg-surface p-3" key={index}>
+                        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_90px_110px_auto] md:items-end">
+                          {index === 0 ? (
+                            <Field label="Primary backend (synced above)">
+                              <Input className="font-mono text-sm text-muted" readOnly type="text" value={primaryBackendURL || 'Enter destination above'} />
+                            </Field>
+                          ) : (
+                            <Field label={`Backend ${index + 1} URL`}>
+                              <Input className="font-mono text-sm" onChange={(event) => updateBackend(index, { url: event.target.value })} placeholder="http://192.168.1.12:8080" required type="url" value={backend.url} />
+                            </Field>
+                          )}
+                          <Field label="Weight">
+                            <Input max="100" min="1" onChange={(event) => updateBackend(index, { weight: Number(event.target.value) })} type="number" value={backend.weight} />
+                          </Field>
+                          <Label className="flex h-9 items-center gap-2 text-sm font-semibold">
+                            <Checkbox checked={backend.backup} disabled={backends.length === 1 && !backend.backup} onCheckedChange={(checked) => { setHostEdited(true); updateBackend(index, { backup: checked === true }) }} /> Backup only
+                          </Label>
+                          {index > 0 && (
+                            <div className="flex items-center gap-1">
+                              {canWriteHost && (
+                                <Button
+                                  disabled={!extraIsIP || !applicationId || !primaryDomain.trim() || disabled || testConnectionMutation.isPending}
+                                  onClick={() => testConnectionMutation.mutate({ index, url: extraUrl })}
+                                  size="sm"
+                                  type="button"
+                                >
+                                  {testingIndex === index ? <Spinner aria-hidden="true" /> : <Activity className="size-3.5" />}
+                                  {testingIndex === index ? 'Testing…' : 'Test'}
+                                </Button>
+                              )}
+                              <Button
+                                aria-label={`Remove backend ${index + 1}`}
+                                onClick={() => {
+                                  setHostEdited(true)
+                                  setTestResults({})
+                                  setBackends((current) => current.filter((_, backendIndex) => backendIndex !== index))
+                                }}
+                                size="icon"
+                                type="button"
+                                variant="ghost"
+                              >
+                                <Trash2 className="size-4" />
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                        {index > 0 && canWriteHost && extraUrl && !extraIsIP && (
+                          <p className="text-xs text-muted">Connection test supports IP literals only (IPv4 or IPv6).</p>
+                        )}
+                        {extraTest?.check && <HealthCheckResult check={extraTest.check} />}
+                        {extraTest?.error && <Alert variant="destructive">{extraTest.error}</Alert>}
+                      </div>
+                    )
+                  })}
                 </div>
                 <div className="mt-3 flex flex-wrap items-end gap-3">
                   <Button onClick={() => { setHostEdited(true); setBackends((current) => [...current, defaultBackend()]) }} type="button"><Plus className="size-4" /> Add backend</Button>

@@ -195,6 +195,33 @@ export interface CreateProxyHostResult {
   deployment: Deployment
 }
 
+export interface UpstreamHealthCheck {
+  url: string
+  status: 'online' | 'offline' | 'degraded'
+  latencyMs: number
+  httpStatus?: number
+  message?: string
+  checkedAt: string
+}
+
+export interface ProxyHostHistorySite {
+  name: string
+  domains: string[]
+  upstreams: UpstreamInput[]
+  loadBalancing: ProxyHost['loadBalancing']
+  rateLimit: CreateProxyHostInput['rateLimit']
+  waf: CreateProxyHostInput['waf']
+  access: { allowedCidrs?: string[]; deniedCidrs?: string[] }
+  securityHeaders: boolean
+  maxBodySizeMb: number
+}
+
+export interface ProxyHostHistoryEntry {
+  generation: number
+  createdAt: string
+  site: ProxyHostHistorySite
+}
+
 export class APIError extends Error {
   status: number
   code: string
@@ -266,12 +293,45 @@ export function updateProxyHost(proxyHostId: string, input: UpdateProxyHostInput
   })
 }
 
-export async function deleteProxyHost(proxyHostId: string, version: number): Promise<Deployment> {
-  const result = await request<{ deployment: Deployment }>(`/api/v1/proxy-hosts/${encodeURIComponent(proxyHostId)}`, {
+export function deleteProxyHost(proxyHostId: string, version: number): Promise<Deployment> {
+  return request<{ deployment: Deployment }>(`/api/v1/proxy-hosts/${encodeURIComponent(proxyHostId)}`, {
     method: 'DELETE',
     body: JSON.stringify({ version }),
+  }).then((result) => result.deployment)
+}
+
+export function testProxyHostConnection(input: {
+  applicationId: string
+  primaryDomain: string
+  url: string
+}): Promise<{ checks: UpstreamHealthCheck[] }> {
+  return request<{ checks: UpstreamHealthCheck[] }>('/api/v1/proxy-hosts/test-connection', {
+    method: 'POST',
+    body: JSON.stringify(input),
   })
-  return result.deployment
+}
+
+export function checkProxyHostHealth(proxyHostId: string): Promise<{ checks: UpstreamHealthCheck[] }> {
+  return request<{ checks: UpstreamHealthCheck[] }>(`/api/v1/proxy-hosts/${encodeURIComponent(proxyHostId)}/health`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+}
+
+export function getProxyHostHistory(proxyHostId: string, workspaceId: string): Promise<{ history: ProxyHostHistoryEntry[] }> {
+  return request<{ history: ProxyHostHistoryEntry[] }>(
+    `/api/v1/proxy-hosts/${encodeURIComponent(proxyHostId)}/history` + workspaceQuery(workspaceId),
+  )
+}
+
+export function rollbackProxyHost(
+  proxyHostId: string,
+  input: { generation: number; version: number },
+): Promise<CreateProxyHostResult> {
+  return request<CreateProxyHostResult>(`/api/v1/proxy-hosts/${encodeURIComponent(proxyHostId)}/rollback`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
 }
 
 export async function getDeployments(): Promise<Deployment[]> {

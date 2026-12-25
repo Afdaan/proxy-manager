@@ -39,9 +39,27 @@ export function parseUpstreamURL(rawURL?: string): DestinationFields {
   }
 }
 
+export function isIPv4Literal(host: string): boolean {
+  const parts = host.split('.')
+  if (parts.length !== 4) return false
+  return parts.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255)
+}
+
 export function isIPv6Literal(host: string): boolean {
   try {
     return new URL(`http://[${host}]`).hostname.startsWith('[')
+  } catch {
+    return false
+  }
+}
+
+export function isIPLiteralURL(rawURL: string): boolean {
+  if (!rawURL.trim()) return false
+  try {
+    const parsed = new URL(rawURL)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+    const host = parsed.hostname.replace(/^\[|\]$/g, '')
+    return isIPv4Literal(host) || (host.includes(':') && isIPv6Literal(host))
   } catch {
     return false
   }

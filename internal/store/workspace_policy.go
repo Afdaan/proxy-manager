@@ -317,3 +317,27 @@ func (s *Store) checkDeploymentPolicies(ctx context.Context, tx pgx.Tx, sites []
 	}
 	return nil
 }
+
+// AuthorizeProbe applies publishing restrictions even for unsaved targets.
+// Require literal IPs for legacy admin workspaces too, before any network I/O.
+func (s *Store) AuthorizeProbe(ctx context.Context, user, id string, site model.Site) error {
+	if !validWorkspaceID(id) {
+		return ErrNotFound
+	}
+	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	allowed, err := hasApplicationPermission(ctx, tx, user, id, "proxy_hosts.write")
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrForbidden
+	}
+	if err := (model.WorkspacePolicy{Unrestricted: true}).Check(site, nil); err != nil {
+		return validationError(err)
+	}
+	return s.checkWorkspaceSite(ctx, tx, user, id, site)
+}

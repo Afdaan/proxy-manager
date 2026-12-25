@@ -34,21 +34,22 @@ type ProxyHostDetail struct {
 }
 
 type UpdateProxyHostParams struct {
-	ID              string
-	Name            string
-	Enabled         bool
-	PrimaryDomain   string
-	DomainAliases   []string
-	Upstreams       []model.Upstream
-	LoadBalancing   string
-	RateLimit       model.RateLimitPolicy
-	WAF             model.WAFPolicy
-	Access          *model.AccessPolicy
-	SecurityHeaders bool
-	MaxBodySizeMB   int
-	Version         int64
-	RequestID       string
-	SourceIP        string
+	restoreGeneration int64
+	ID                string
+	Name              string
+	Enabled           bool
+	PrimaryDomain     string
+	DomainAliases     []string
+	Upstreams         []model.Upstream
+	LoadBalancing     string
+	RateLimit         model.RateLimitPolicy
+	WAF               model.WAFPolicy
+	Access            *model.AccessPolicy
+	SecurityHeaders   bool
+	MaxBodySizeMB     int
+	Version           int64
+	RequestID         string
+	SourceIP          string
 }
 
 type DeleteProxyHostParams struct {
@@ -126,7 +127,9 @@ func (store *Store) UpdateProxyHost(ctx context.Context, userID string, params U
 		}
 	}
 	wafPolicyInput := params.WAF
-	if wafPolicyInput.ExcludedRuleIDs == nil {
+	if params.restoreGeneration > 0 {
+		params.Enabled = current.Enabled
+	} else if wafPolicyInput.ExcludedRuleIDs == nil {
 		wafPolicyInput.ExcludedRuleIDs = current.WAF.ExcludedRuleIDs
 	}
 	site := model.Site{
@@ -144,12 +147,17 @@ func (store *Store) UpdateProxyHost(ctx context.Context, userID string, params U
 		SecurityHeaders: params.SecurityHeaders,
 		MaxBodySizeMB:   params.MaxBodySizeMB,
 	}
-	if current.protected() || params.Access != nil || site.RateLimit.Enabled || (site.WAF.Mode != "" && site.WAF.Mode != "off") || site.SecurityHeaders != current.SecurityHeaders {
+	writesAccess := params.Access != nil
+	if params.restoreGeneration > 0 {
+		site.Access = *params.Access
+		writesAccess = len(site.Access.AllowedCIDRs)+len(site.Access.DeniedCIDRs) > 0
+	}
+	if current.protected() || writesAccess || site.RateLimit.Enabled || (site.WAF.Mode != "" && site.WAF.Mode != "off") || site.SecurityHeaders != current.SecurityHeaders {
 		if err := requireSecurityWrite(ctx, transaction, userID, current.ApplicationID); err != nil {
 			return CreateProxyHostResult{}, err
 		}
 	}
-	if params.Access != nil {
+	if params.restoreGeneration == 0 && params.Access != nil {
 		// Omitting a list preserves it. Only an explicit empty array clears it.
 		if params.Access.AllowedCIDRs != nil {
 			site.Access.AllowedCIDRs = params.Access.AllowedCIDRs
@@ -213,6 +221,10 @@ func (store *Store) UpdateProxyHost(ctx context.Context, userID string, params U
 	if err := replaceProxyHostUpstreams(ctx, transaction, params.ID, site.Upstreams); err != nil {
 		return CreateProxyHostResult{}, err
 	}
+	details := map[string]any{"domain": site.Domains[0], "enabled": site.Enabled, "upstreams": len(site.Upstreams)}
+	if params.restoreGeneration > 0 {
+		details["restoredGeneration"] = params.restoreGeneration
+	}
 	if _, err := transaction.Exec(ctx, `
 		INSERT INTO audit_logs (
 		    actor_user_id, application_id, action, resource_type, resource_id, request_id, source_ip, details
@@ -222,7 +234,7 @@ func (store *Store) UpdateProxyHost(ctx context.Context, userID string, params U
 		params.ID,
 		params.RequestID,
 		params.SourceIP,
-		map[string]any{"domain": site.Domains[0], "enabled": site.Enabled, "upstreams": len(site.Upstreams)},
+		details,
 	); err != nil {
 		return CreateProxyHostResult{}, fmt.Errorf("write proxy host update audit log: %w", err)
 	}

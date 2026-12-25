@@ -242,4 +242,30 @@ func TestWorkspaceReconciliation(t *testing.T) {
 	check(err)
 	reconcile(retry, "succeeded")
 	assertActive(retry.Generation, 5, "fixed.example.org", "b.example.org")
+
+	revisions, err := s.HostHistory(ctx, member, first.ProxyHost.ID, a, 0)
+	check(err)
+	if len(revisions) != 2 || revisions[0].Site.Domains[0] != "fixed.example.org" || revisions[1].Site.Domains[0] != "a.example.org" {
+		t.Fatalf("unexpected revisions: %+v", revisions)
+	}
+	if _, err := s.HostHistory(ctx, member, second.ProxyHost.ID, "", 0); !errors.Is(err, store.ErrForbidden) {
+		t.Fatalf("revisions leaked: %v", err)
+	}
+	site := revisions[0].Site
+	check(s.AuthorizeProbe(ctx, admin, a, site))
+	if err := s.AuthorizeProbe(ctx, member, b, site); !errors.Is(err, store.ErrForbidden) {
+		t.Fatalf("probe leaked: %v", err)
+	}
+	site.Upstreams[0].URL = "http://169.254.169.254"
+	if err := s.AuthorizeProbe(ctx, admin, a, site); !errors.Is(err, store.ErrValidation) {
+		t.Fatalf("metadata probe: %v", err)
+	}
+	restore := store.UpdateProxyHostParams{ID: first.ProxyHost.ID, Version: fixed.ProxyHost.Version}
+	restored, err := s.RollbackHost(ctx, admin, revisions[1].Generation, restore)
+	check(err)
+	reconcile(restored.Deployment, "succeeded")
+	assertActive(restored.Deployment.Generation, 6, "a.example.org", "b.example.org")
+	if _, err := s.RollbackHost(ctx, admin, revisions[1].Generation, restore); !errors.Is(err, store.ErrStaleVersion) {
+		t.Fatalf("stale rollback: %v", err)
+	}
 }
